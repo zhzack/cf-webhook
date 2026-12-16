@@ -5,9 +5,15 @@ import { DEFAULT_JWT_SECRET } from '../auth';
 
 const FRAME_REQ_CHUNK = 1;
 const FRAME_RES_CHUNK = 2;
+const FRAME_WS_C2S_BIN = 3;
+const FRAME_WS_S2C_BIN = 4;
 const MAX_WS_CHUNK_SIZE = 256 * 1024; // 256KB per WebSocket binary frame (CF limit is 1MB)
 const HEADER_TIMEOUT_MS = 30_000;
+const WS_OPEN_TIMEOUT_MS = 15_000;
 const MAX_RECENT_LOGS = 50;
+
+const HEARTBEAT_PING = '__edgenet_ping__';
+const HEARTBEAT_PONG = '__edgenet_pong__';
 
 const HOP_BY_HOP_REQ_HEADERS = new Set([
   'connection',
@@ -29,6 +35,11 @@ const HOP_BY_HOP_REQ_HEADERS = new Set([
   'x-forwarded-host',
   'x-forwarded-proto',
   'x-tunnel-host',
+  'sec-websocket-key',
+  'sec-websocket-version',
+  'sec-websocket-extensions',
+  'sec-websocket-accept',
+  'sec-websocket-protocol',
 ]);
 
 const HOP_BY_HOP_RES_HEADERS = new Set([
@@ -55,11 +66,22 @@ interface TunnelConfig {
 }
 
 interface AgentAttachment {
+  role: 'agent';
   slug: string;
   ownerId: string;
   localTarget: string;
   connectedAt: number;
 }
+
+interface VisitorAttachment {
+  role: 'visitor';
+  wsId: string;
+  slug: string;
+  path: string;
+  openedAt: number;
+}
+
+type SocketAttachment = AgentAttachment | VisitorAttachment;
 
 interface PendingRequest {
   id: string;
@@ -83,12 +105,31 @@ interface PendingRequest {
   closed: boolean;
 }
 
+interface PendingWsOpen {
+  id: string;
+  slug: string;
+  path: string;
+  ip: string;
+  userAgent: string;
+  reqHeaders: Record<string, string>;
+  startedAt: number;
+  resolveResponse: (res: Response) => void;
+  timeoutId: ReturnType<typeof setTimeout>;
+}
+
 function generateReqId(): string {
   const bytes = new Uint8Array(6);
   crypto.getRandomValues(bytes);
   return Array.from(bytes)
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
+}
+
+function sanitizeWsCloseCode(code?: number): number {
+  if (typeof code === 'number' && (code === 1000 || (code >= 3000 && code <= 4999))) {
+    return code;
+  }
+  return 1000;
 }
 
 function encodeBinaryFrame(frameType: number, reqId: string, payload: Uint8Array): Uint8Array {
@@ -274,13 +315,14 @@ function renderPasswordGatePage(slug: string, redirectPath: string, errorMsg?: s
 
 export class TunnelHub extends DurableObject<Env> {
   private pending = new Map<string, PendingRequest>();
+  private pendingWsOpens = new Map<string, PendingWsOpen>();
   private recentLogs: TunnelTrafficLog[] | null = null;
   private cachedConfig: TunnelConfig | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    // WebSocket Hibernation 自动心跳应答：客户端发 "ping" 时无需唤醒 DO 实例，零计算时长消耗
-    this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+    // WebSocket Hibernation 自动心跳应答：使用专用心跳字面量，避免拦截被穿透应用自身的 "ping" 消息
+    this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(HEARTBEAT_PING, HEARTBEAT_PONG));
   }
 
   private async getConfig(): Promise<TunnelConfig | null> {
@@ -323,6 +365,19 @@ export class TunnelHub extends DurableObject<Env> {
     return agents[agents.length - 1];
   }
 
+  private getVisitorSocket(wsId: string): WebSocket | null {
+    const list = this.ctx.getWebSockets(`vid:${wsId}`);
+    return list.length > 0 ? list[0] : null;
+  }
+
+  private closeAllVisitors(reason: string): void {
+    for (const vws of this.ctx.getWebSockets('visitor')) {
+      try {
+        vws.close(1001, reason);
+      } catch {}
+    }
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
@@ -343,12 +398,13 @@ export class TunnelHub extends DurableObject<Env> {
         const accessPassword = url.searchParams.get('accessPassword');
         const name = url.searchParams.get('name') || slug;
 
-        // 关闭同名的旧连接
+        // 关闭同名的旧连接以及旧连接承载的所有访客 WS
         for (const oldWs of this.ctx.getWebSockets('agent')) {
           try {
             oldWs.close(4001, 'Replaced by a newer CLI connection');
           } catch {}
         }
+        this.closeAllVisitors('Tunnel agent reconnected');
         this.failAllPending('隧道已重新连接，请刷新重试');
 
         const pair = new WebSocketPair();
@@ -357,6 +413,7 @@ export class TunnelHub extends DurableObject<Env> {
 
         this.ctx.acceptWebSocket(server, ['agent']);
         const attachment: AgentAttachment = {
+          role: 'agent',
           slug,
           ownerId,
           localTarget,
@@ -402,6 +459,7 @@ export class TunnelHub extends DurableObject<Env> {
         const attachment = agent ? (agent.deserializeAttachment() as AgentAttachment | null) : null;
         const logs = await this.getLogs();
         const requestCount = (await this.ctx.storage.get<number>('requestCount')) || 0;
+        const activeWsCount = this.ctx.getWebSockets('visitor').length;
 
         return Response.json({
           online: !!agent,
@@ -410,6 +468,7 @@ export class TunnelHub extends DurableObject<Env> {
           connectedAt: attachment?.connectedAt || config?.connectedAt || null,
           accessMode: config?.accessMode || 'public',
           requestCount,
+          activeWsCount,
           recentLogs: logs,
         });
       }
@@ -422,6 +481,7 @@ export class TunnelHub extends DurableObject<Env> {
             ws.close(4002, 'Disconnected by user from EdgeNet Console');
           } catch {}
         }
+        this.closeAllVisitors('Disconnected by user from EdgeNet Console');
         this.failAllPending('隧道已从控制台断开');
         return Response.json({ ok: true, disconnected: agents.length });
       }
@@ -437,7 +497,7 @@ export class TunnelHub extends DurableObject<Env> {
     }
 
     // ---------------------------------------------------------
-    // 2. 公网访客访问穿透 Web 服务 (https://t-<slug>.b1uegrey.xyz/...)
+    // 2. 公网访客访问穿透 Web 服务 (HTTP + WebSocket 全双工透传)
     // ---------------------------------------------------------
     return this.handlePublicRequest(request);
   }
@@ -445,7 +505,6 @@ export class TunnelHub extends DurableObject<Env> {
   private async handlePublicRequest(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const appDomain = this.env.APP_DOMAIN || 'net.b1uegrey.xyz';
-    const rootDomain = this.env.ROOT_DOMAIN || 'b1uegrey.xyz';
     const tunnelPrefix = this.env.TUNNEL_PREFIX || 't-';
 
     // 从 Host 头优先提取 slug (本地开发若由 wrangler dev 重写 Host，则优先读取 X-Tunnel-Host)
@@ -460,9 +519,10 @@ export class TunnelHub extends DurableObject<Env> {
     const agent = this.getActiveAgent();
     const config = await this.getConfig();
     const slug = config?.slug || slugFromHost;
+    const isWsUpgrade = request.headers.get('Upgrade')?.toLowerCase() === 'websocket';
 
     if (!agent) {
-      const acceptsHtml = (request.headers.get('Accept') || '').includes('text/html');
+      const acceptsHtml = !isWsUpgrade && (request.headers.get('Accept') || '').includes('text/html');
       if (acceptsHtml) {
         return renderStatusPage({
           code: 503,
@@ -479,6 +539,7 @@ export class TunnelHub extends DurableObject<Env> {
     }
 
     const attachment = (agent.deserializeAttachment() as AgentAttachment | null) || {
+      role: 'agent' as const,
       slug,
       ownerId: config?.ownerId || '',
       localTarget: config?.localTarget || 'http://127.0.0.1:3000',
@@ -489,7 +550,7 @@ export class TunnelHub extends DurableObject<Env> {
     const jwtSecret = this.env.JWT_SECRET || DEFAULT_JWT_SECRET;
 
     // 处理口令解锁表单提交
-    if (accessMode === 'password' && url.pathname === '/__edgenet_unlock' && request.method === 'POST') {
+    if (!isWsUpgrade && accessMode === 'password' && url.pathname === '/__edgenet_unlock' && request.method === 'POST') {
       const formData = await request.formData().catch(() => null);
       const inputPwd = String(formData?.get('password') || '');
       const redirectTo = String(formData?.get('redirect') || '/');
@@ -535,7 +596,7 @@ export class TunnelHub extends DurableObject<Env> {
       }
 
       if (!authorized) {
-        const acceptsHtml = (request.headers.get('Accept') || '').includes('text/html');
+        const acceptsHtml = !isWsUpgrade && (request.headers.get('Accept') || '').includes('text/html');
         if (acceptsHtml) {
           const authUrl = this.env.AUTH_URL || 'https://auth.b1uegrey.xyz';
           return Response.redirect(`${authUrl}/?redirect=${encodeURIComponent(request.url)}`, 302);
@@ -565,7 +626,7 @@ export class TunnelHub extends DurableObject<Env> {
       }
 
       if (!unlocked) {
-        const acceptsHtml = (request.headers.get('Accept') || '').includes('text/html');
+        const acceptsHtml = !isWsUpgrade && (request.headers.get('Accept') || '').includes('text/html');
         if (acceptsHtml) {
           return renderPasswordGatePage(slug, url.pathname + url.search);
         }
@@ -603,9 +664,29 @@ export class TunnelHub extends DurableObject<Env> {
     forwardHeaders.push(['x-forwarded-proto', url.protocol.replace(':', '')]);
     forwardHeaders.push(['x-forwarded-for', clientIp]);
 
+    const pathWithQuery = url.pathname + url.search;
+
+    // ---------------------------------------------------------
+    // 3b. WebSocket 全双工透传分支 (Vite HMR / 实时聊天 / STT 等)
+    // ---------------------------------------------------------
+    if (isWsUpgrade) {
+      return this.handlePublicWebSocketUpgrade({
+        request,
+        agent,
+        slug,
+        pathWithQuery,
+        forwardHeaders,
+        reqHeadersObj,
+        clientIp,
+        userAgent,
+      });
+    }
+
+    // ---------------------------------------------------------
+    // 4. 标准 HTTP 双向分片流式反代分支
+    // ---------------------------------------------------------
     const reqId = generateReqId();
     const method = request.method.toUpperCase();
-    const pathWithQuery = url.pathname + url.search;
     const hasBody = !['GET', 'HEAD'].includes(method) && request.body !== null;
 
     let resolveResponse!: (res: Response) => void;
@@ -728,44 +809,181 @@ export class TunnelHub extends DurableObject<Env> {
 
     this.ctx.waitUntil(pumpBody());
 
-    // 同时记录 rootDomain 供 Set-Cookie 清洗使用
-    void rootDomain;
     return await responsePromise;
   }
 
+  private async handlePublicWebSocketUpgrade(params: {
+    request: Request;
+    agent: WebSocket;
+    slug: string;
+    pathWithQuery: string;
+    forwardHeaders: [string, string][];
+    reqHeadersObj: Record<string, string>;
+    clientIp: string;
+    userAgent: string;
+  }): Promise<Response> {
+    const { request, agent, slug, pathWithQuery, forwardHeaders, reqHeadersObj, clientIp, userAgent } = params;
+    const wsId = generateReqId();
+    const rawProtocols = request.headers.get('Sec-WebSocket-Protocol') || '';
+    const protocols = rawProtocols
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+
+    let resolveResponse!: (res: Response) => void;
+    const responsePromise = new Promise<Response>((resolve) => {
+      resolveResponse = resolve;
+    });
+
+    const startedAt = Date.now();
+    const timeoutId = setTimeout(() => {
+      const pendingWs = this.pendingWsOpens.get(wsId);
+      if (!pendingWs) return;
+      this.pendingWsOpens.delete(wsId);
+      try {
+        agent.send(JSON.stringify({ t: 'ws_close', id: wsId, code: 1000, reason: 'Handshake timeout' }));
+      } catch {}
+
+      this.ctx.waitUntil(
+        this.appendLog({
+          id: wsId,
+          method: 'WS',
+          path: pathWithQuery,
+          status: 504,
+          durationMs: Date.now() - startedAt,
+          reqBytes: 0,
+          resBytes: 0,
+          ip: clientIp,
+          userAgent,
+          contentType: 'websocket',
+          reqHeaders: reqHeadersObj,
+          error: 'Local WebSocket upstream handshake timeout (15s)',
+          timestamp: startedAt,
+        })
+      );
+
+      pendingWs.resolveResponse(Response.json({ error: 'Local WebSocket handshake timeout' }, { status: 504 }));
+    }, WS_OPEN_TIMEOUT_MS);
+
+    this.pendingWsOpens.set(wsId, {
+      id: wsId,
+      slug,
+      path: pathWithQuery,
+      ip: clientIp,
+      userAgent,
+      reqHeaders: reqHeadersObj,
+      startedAt,
+      resolveResponse,
+      timeoutId,
+    });
+
+    try {
+      agent.send(
+        JSON.stringify({
+          t: 'ws_open',
+          id: wsId,
+          path: pathWithQuery,
+          headers: forwardHeaders,
+          protocols,
+        })
+      );
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+      this.pendingWsOpens.delete(wsId);
+      return Response.json({ error: `Failed to reach tunnel agent: ${err?.message || 'unknown'}` }, { status: 502 });
+    }
+
+    return await responsePromise;
+  }
+
+  private async handleVisitorWsMessage(
+    ws: WebSocket,
+    att: VisitorAttachment,
+    message: string | ArrayBuffer
+  ): Promise<void> {
+    const agent = this.getActiveAgent();
+    if (!agent) {
+      try {
+        ws.close(1001, 'Tunnel agent offline');
+      } catch {}
+      return;
+    }
+
+    try {
+      if (typeof message === 'string') {
+        agent.send(JSON.stringify({ t: 'ws_c2s_txt', id: att.wsId, data: message }));
+      } else if (message instanceof ArrayBuffer) {
+        const bytes = new Uint8Array(message);
+        agent.send(encodeBinaryFrame(FRAME_WS_C2S_BIN, att.wsId, bytes));
+      }
+    } catch {
+      try {
+        ws.close(1011, 'Relay to tunnel agent failed');
+      } catch {}
+    }
+  }
+
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    // 1. 二进制分片帧：[frameType, idLen, ...idBytes, ...payload]
+    // 区分访客 WebSocket 与 内网 Agent WebSocket
+    const att = ws.deserializeAttachment() as SocketAttachment | null;
+    if (att?.role === 'visitor') {
+      await this.handleVisitorWsMessage(ws, att, message);
+      return;
+    }
+
+    // 1. Agent 发来的二进制分片帧：[frameType, idLen, ...idBytes, ...payload]
     if (message instanceof ArrayBuffer) {
       const view = new Uint8Array(message);
       if (view.byteLength < 3) return;
       const frameType = view[0];
       const idLen = view[1];
-      if (frameType !== FRAME_RES_CHUNK || view.byteLength < 2 + idLen) return;
+      if (view.byteLength < 2 + idLen) return;
 
       const reqId = new TextDecoder().decode(view.subarray(2, 2 + idLen));
-      const payload = view.slice(2 + idLen); // 独立拷贝用于 enqueue
-      const entry = this.pending.get(reqId);
-      if (!entry || entry.closed) return;
+      const payload = view.slice(2 + idLen);
 
-      entry.resBytes += payload.byteLength;
-      if (entry.controller) {
-        try {
-          entry.controller.enqueue(payload);
-        } catch {
-          entry.closed = true;
-          this.pending.delete(reqId);
+      // 1a. 上游 WebSocket 二进制消息 -> 透传给对应访客 WebSocket
+      if (frameType === FRAME_WS_S2C_BIN) {
+        const visitorWs = this.getVisitorSocket(reqId);
+        if (visitorWs) {
           try {
-            ws.send(JSON.stringify({ t: 'req_abort', id: reqId }));
-          } catch {}
+            visitorWs.send(payload);
+          } catch {
+            try {
+              ws.send(JSON.stringify({ t: 'ws_close', id: reqId, code: 1011, reason: 'Visitor send failed' }));
+            } catch {}
+          }
+        }
+        return;
+      }
+
+      // 1b. HTTP 响应体二进制分片 -> 推入 ReadableStream
+      if (frameType === FRAME_RES_CHUNK) {
+        const entry = this.pending.get(reqId);
+        if (!entry || entry.closed) return;
+
+        entry.resBytes += payload.byteLength;
+        if (entry.controller) {
+          try {
+            entry.controller.enqueue(payload);
+          } catch {
+            entry.closed = true;
+            this.pending.delete(reqId);
+            try {
+              ws.send(JSON.stringify({ t: 'req_abort', id: reqId }));
+            } catch {}
+          }
         }
       }
       return;
     }
 
-    // 2. JSON 控制帧
+    // 2. Agent 发来的 JSON 控制帧
     if (typeof message !== 'string') return;
-    if (message === 'ping') {
-      try { ws.send('pong'); } catch {}
+    if (message === HEARTBEAT_PING || message === 'ping') {
+      try {
+        ws.send(message === HEARTBEAT_PING ? HEARTBEAT_PONG : 'pong');
+      } catch {}
       return;
     }
 
@@ -778,6 +996,116 @@ export class TunnelHub extends DurableObject<Env> {
 
     const reqId = msg.id as string;
     if (!reqId) return;
+
+    // 2a. WebSocket 透传控制帧
+    if (msg.t === 'ws_opened') {
+      const pendingWs = this.pendingWsOpens.get(reqId);
+      if (!pendingWs) return;
+      clearTimeout(pendingWs.timeoutId);
+      this.pendingWsOpens.delete(reqId);
+
+      const pair = new WebSocketPair();
+      const [clientWs, serverWs] = Object.values(pair);
+
+      // 使用 Hibernation API 接收访客 WebSocket，并绑定 vid:<wsId> 标签便于休眠唤醒后精准定位
+      this.ctx.acceptWebSocket(serverWs, ['visitor', `vid:${reqId}`]);
+      const visitorAtt: VisitorAttachment = {
+        role: 'visitor',
+        wsId: reqId,
+        slug: pendingWs.slug,
+        path: pendingWs.path,
+        openedAt: Date.now(),
+      };
+      serverWs.serializeAttachment(visitorAtt);
+
+      const chosenProtocol = typeof msg.protocol === 'string' && msg.protocol ? msg.protocol : '';
+      const resHeaders = new Headers();
+      if (chosenProtocol) {
+        resHeaders.set('Sec-WebSocket-Protocol', chosenProtocol);
+      }
+
+      this.ctx.waitUntil(
+        this.appendLog({
+          id: reqId,
+          method: 'WS',
+          path: pendingWs.path,
+          status: 101,
+          durationMs: Date.now() - pendingWs.startedAt,
+          reqBytes: 0,
+          resBytes: 0,
+          ip: pendingWs.ip,
+          userAgent: pendingWs.userAgent,
+          contentType: chosenProtocol ? `websocket (${chosenProtocol})` : 'websocket',
+          reqHeaders: pendingWs.reqHeaders,
+          resHeaders: chosenProtocol ? { 'Sec-WebSocket-Protocol': chosenProtocol } : { Upgrade: 'websocket' },
+          timestamp: pendingWs.startedAt,
+        })
+      );
+
+      pendingWs.resolveResponse(
+        new Response(null, {
+          status: 101,
+          webSocket: clientWs,
+          headers: resHeaders,
+        })
+      );
+      return;
+    }
+
+    if (msg.t === 'ws_open_err') {
+      const pendingWs = this.pendingWsOpens.get(reqId);
+      if (!pendingWs) return;
+      clearTimeout(pendingWs.timeoutId);
+      this.pendingWsOpens.delete(reqId);
+      const errMsg = String(msg.message || 'Local WebSocket upgrade failed');
+
+      this.ctx.waitUntil(
+        this.appendLog({
+          id: reqId,
+          method: 'WS',
+          path: pendingWs.path,
+          status: 502,
+          durationMs: Date.now() - pendingWs.startedAt,
+          reqBytes: 0,
+          resBytes: 0,
+          ip: pendingWs.ip,
+          userAgent: pendingWs.userAgent,
+          contentType: 'websocket',
+          reqHeaders: pendingWs.reqHeaders,
+          error: errMsg,
+          timestamp: pendingWs.startedAt,
+        })
+      );
+
+      pendingWs.resolveResponse(Response.json({ error: errMsg }, { status: 502 }));
+      return;
+    }
+
+    if (msg.t === 'ws_s2c_txt') {
+      const visitorWs = this.getVisitorSocket(reqId);
+      if (visitorWs && typeof msg.data === 'string') {
+        try {
+          visitorWs.send(msg.data);
+        } catch {
+          try {
+            ws.send(JSON.stringify({ t: 'ws_close', id: reqId, code: 1011, reason: 'Visitor send failed' }));
+          } catch {}
+        }
+      }
+      return;
+    }
+
+    if (msg.t === 'ws_close') {
+      const visitorWs = this.getVisitorSocket(reqId);
+      if (visitorWs) {
+        try {
+          visitorWs.close(sanitizeWsCloseCode(msg.code), String(msg.reason || '').slice(0, 100));
+        } catch {}
+      }
+      return;
+    }
+
+    // 2b. HTTP 响应控制帧
     const entry = this.pending.get(reqId);
     if (!entry) return;
 
@@ -916,13 +1244,34 @@ export class TunnelHub extends DurableObject<Env> {
     }
   }
 
-  async webSocketClose(ws: WebSocket): Promise<void> {
+  async webSocketClose(ws: WebSocket, code?: number, reason?: string): Promise<void> {
+    const att = ws.deserializeAttachment() as SocketAttachment | null;
+
+    // 访客端主动关闭 WebSocket -> 通知内网 CLI 关闭对应上游 WS
+    if (att?.role === 'visitor') {
+      const agent = this.getActiveAgent();
+      if (agent) {
+        try {
+          agent.send(
+            JSON.stringify({
+              t: 'ws_close',
+              id: att.wsId,
+              code: sanitizeWsCloseCode(code),
+              reason: reason || '',
+            })
+          );
+        } catch {}
+      }
+      return;
+    }
+
+    // 内网 Agent 断开
     const remainingAgents = this.ctx.getWebSockets('agent').filter((a) => a !== ws);
     if (remainingAgents.length === 0) {
+      this.closeAllVisitors('Tunnel agent disconnected');
       this.failAllPending('内网客户端已断开连接');
-      const attachment = ws.deserializeAttachment() as AgentAttachment | null;
       const config = await this.getConfig();
-      const slug = attachment?.slug || config?.slug;
+      const slug = (att?.role === 'agent' ? att.slug : null) || config?.slug;
       if (slug && this.env.DB) {
         this.ctx.waitUntil(
           this.env.DB.prepare('UPDATE tunnels SET status = ?, updated_at = ? WHERE slug = ?')
@@ -935,7 +1284,7 @@ export class TunnelHub extends DurableObject<Env> {
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
-    await this.webSocketClose(ws);
+    await this.webSocketClose(ws, 1011, 'WebSocket error');
   }
 
   private failAllPending(reason: string): void {
@@ -959,6 +1308,12 @@ export class TunnelHub extends DurableObject<Env> {
         } catch {}
       }
       this.pending.delete(reqId);
+    }
+
+    for (const [wsId, pendingWs] of this.pendingWsOpens.entries()) {
+      clearTimeout(pendingWs.timeoutId);
+      pendingWs.resolveResponse(Response.json({ error: reason }, { status: 502 }));
+      this.pendingWsOpens.delete(wsId);
     }
   }
 }

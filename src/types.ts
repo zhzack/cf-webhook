@@ -97,6 +97,7 @@ export interface TunnelItem {
   has_password?: boolean;
   status: 'online' | 'offline';
   request_count: number;
+  active_ws_count?: number;
   last_connected_at?: number | null;
   last_active_at?: number | null;
   created_at: number;

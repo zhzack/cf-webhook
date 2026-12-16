@@ -178,6 +178,7 @@ exposeRouter.get('/tunnels', requireAuth, async (c) => {
     rows.map(async (row) => {
       let liveOnline = false;
       let liveCount = row.request_count || 0;
+      let liveWsCount = 0;
       let liveConnectedAt = row.last_connected_at || null;
       let liveLocalTarget = row.local_target || '';
 
@@ -188,6 +189,7 @@ exposeRouter.get('/tunnels', requireAuth, async (c) => {
           const data: any = await res.json();
           liveOnline = Boolean(data.online);
           liveCount = typeof data.requestCount === 'number' ? data.requestCount : liveCount;
+          liveWsCount = typeof data.activeWsCount === 'number' ? data.activeWsCount : 0;
           if (data.connectedAt) liveConnectedAt = data.connectedAt;
           if (data.localTarget) liveLocalTarget = data.localTarget;
         }
@@ -198,6 +200,7 @@ exposeRouter.get('/tunnels', requireAuth, async (c) => {
         local_target: liveLocalTarget || row.local_target,
         status: liveOnline ? 'online' : 'offline',
         request_count: liveCount,
+        active_ws_count: liveWsCount,
         last_connected_at: liveConnectedAt,
         has_password: Boolean(row.access_password),
         access_password: row.access_password || '',
@@ -413,6 +416,7 @@ exposeRouter.get('/tunnels/:slug/logs', requireAuth, async (c) => {
     localTarget?: string;
     connectedAt?: number | null;
     requestCount?: number;
+    activeWsCount?: number;
     recentLogs?: TunnelTrafficLog[];
   };
 
@@ -422,6 +426,7 @@ exposeRouter.get('/tunnels/:slug/logs', requireAuth, async (c) => {
     localTarget: data.localTarget || existing.local_target || '',
     connectedAt: data.connectedAt || existing.last_connected_at || null,
     requestCount: data.requestCount || 0,
+    activeWsCount: data.activeWsCount || 0,
     logs: data.recentLogs || [],
     publicUrl: buildPublicUrl(slug, c.req.url, c.env, !c.req.header('cf-ray')),
   });

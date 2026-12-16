@@ -33,7 +33,18 @@ const ANSI = {
 
 const FRAME_REQ_CHUNK = 1;
 const FRAME_RES_CHUNK = 2;
+const FRAME_WS_C2S_BIN = 3;
+const FRAME_WS_S2C_BIN = 4;
 const MAX_WS_CHUNK_SIZE = 256 * 1024;
+const HEARTBEAT_PING = '__edgenet_ping__';
+const HEARTBEAT_PONG = '__edgenet_pong__';
+
+function sanitizeWsCloseCode(code) {
+  if (typeof code === 'number' && (code === 1000 || (code >= 3000 && code <= 4999))) {
+    return code;
+  }
+  return 1000;
+}
 
 // 解析命令行参数
 const args = process.argv.slice(2);
@@ -225,6 +236,7 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
   if (token) connectUrl.searchParams.set('token', token);
 
   const activeReqs = new Map();
+  const activeWsUpstreams = new Map();
 
   function abortAllActive() {
     for (const [, entry] of activeReqs.entries()) {
@@ -233,6 +245,126 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
       } catch {}
     }
     activeReqs.clear();
+
+    for (const [, wsEntry] of activeWsUpstreams.entries()) {
+      try {
+        wsEntry.ws.close(1001, 'Tunnel disconnected');
+      } catch {}
+    }
+    activeWsUpstreams.clear();
+  }
+
+  function handleIncomingWsOpen(agentWs, msg) {
+    const wsId = msg.id;
+    const reqPath = msg.path || '/';
+    const startedAt = Date.now();
+    const basePath = targetUrlObj.pathname === '/' ? '' : targetUrlObj.pathname.replace(/\/+$/, '');
+    const finalPath = `${basePath}${reqPath.startsWith('/') ? reqPath : '/' + reqPath}`;
+    const wsProto = targetUrlObj.protocol === 'https:' ? 'wss:' : 'ws:';
+    const upstreamUrl = `${wsProto}//${targetUrlObj.host}${finalPath}`;
+
+    const protocols = Array.isArray(msg.protocols) ? msg.protocols.filter(Boolean) : [];
+    const customHeaders = {};
+    if (Array.isArray(msg.headers)) {
+      for (const [k, v] of msg.headers) {
+        if (!k) continue;
+        const lower = k.toLowerCase();
+        if (lower === 'host' || lower === 'connection' || lower === 'upgrade' || lower === 'origin') continue;
+        customHeaders[k] = v;
+      }
+    }
+    // 将 Origin 改写为本地目标源，避免 Vite HMR / Django / Rails 等本地服务拒绝跨源 WebSocket
+    customHeaders['Origin'] = targetUrlObj.origin;
+
+    let localWs;
+    try {
+      const options = { headers: customHeaders };
+      if (protocols.length > 0) options.protocols = protocols;
+      localWs = new WebSocket(upstreamUrl, options);
+    } catch {
+      try {
+        localWs = protocols.length > 0 ? new WebSocket(upstreamUrl, protocols) : new WebSocket(upstreamUrl);
+      } catch (err) {
+        if (agentWs.readyState === WebSocket.OPEN) {
+          agentWs.send(JSON.stringify({ t: 'ws_open_err', id: wsId, message: err.message || 'WS init failed' }));
+        }
+        return;
+      }
+    }
+
+    localWs.binaryType = 'arraybuffer';
+    let opened = false;
+    activeWsUpstreams.set(wsId, { ws: localWs, path: reqPath, startedAt });
+
+    localWs.onopen = () => {
+      opened = true;
+      const duration = Date.now() - startedAt;
+      const timeStr = new Date().toLocaleTimeString('zh-CN');
+      console.log(
+        `[${ANSI.dim}${timeStr}${ANSI.reset}] ` +
+          `${ANSI.bold}${ANSI.magenta}WS    ${ANSI.reset} ` +
+          `${ANSI.cyan}101${ANSI.reset} ` +
+          `${ANSI.dim}(${String(duration).padStart(4)}ms · ${localWs.protocol || 'raw'})${ANSI.reset} ` +
+          `${reqPath}`
+      );
+      if (agentWs.readyState === WebSocket.OPEN) {
+        agentWs.send(JSON.stringify({ t: 'ws_opened', id: wsId, protocol: localWs.protocol || '' }));
+      }
+    };
+
+    localWs.onmessage = (event) => {
+      if (agentWs.readyState !== WebSocket.OPEN) return;
+      if (typeof event.data === 'string') {
+        agentWs.send(JSON.stringify({ t: 'ws_s2c_txt', id: wsId, data: event.data }));
+      } else if (event.data instanceof ArrayBuffer) {
+        const buf = Buffer.from(event.data);
+        agentWs.send(encodeBinaryFrame(FRAME_WS_S2C_BIN, wsId, buf));
+      } else if (Buffer.isBuffer(event.data)) {
+        agentWs.send(encodeBinaryFrame(FRAME_WS_S2C_BIN, wsId, event.data));
+      }
+    };
+
+    localWs.onerror = (event) => {
+      if (!opened) {
+        activeWsUpstreams.delete(wsId);
+        const timeStr = new Date().toLocaleTimeString('zh-CN');
+        const errMsg = event.message || 'Local WebSocket connection failed';
+        console.error(
+          `[${ANSI.dim}${timeStr}${ANSI.reset}] ` +
+            `${ANSI.bold}${ANSI.magenta}WS    ${ANSI.reset} ` +
+            `${ANSI.red}502 本地 WS 连接失败: ${errMsg}${ANSI.reset} ${reqPath}`
+        );
+        if (agentWs.readyState === WebSocket.OPEN) {
+          agentWs.send(JSON.stringify({ t: 'ws_open_err', id: wsId, message: errMsg }));
+        }
+      }
+    };
+
+    localWs.onclose = (event) => {
+      activeWsUpstreams.delete(wsId);
+      if (!opened) {
+        if (agentWs.readyState === WebSocket.OPEN) {
+          agentWs.send(
+            JSON.stringify({
+              t: 'ws_open_err',
+              id: wsId,
+              message: event.reason || `Local WebSocket closed before open (${event.code})`,
+            })
+          );
+        }
+        return;
+      }
+      if (agentWs.readyState === WebSocket.OPEN) {
+        agentWs.send(
+          JSON.stringify({
+            t: 'ws_close',
+            id: wsId,
+            code: sanitizeWsCloseCode(event.code),
+            reason: event.reason || '',
+          })
+        );
+      }
+    };
   }
 
   function handleIncomingReqStart(ws, msg) {
@@ -374,11 +506,11 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
         console.log(
           `${ANSI.green}✔ 隧道已就绪！公网访客现在可以直接打开 ${ANSI.bold}${publicUrl}${ANSI.reset}\n`
         );
-        // 每 25 秒发送轻量 ping (云端 DO 自动应答 pong，不唤醒实例)
+        // 每 25 秒发送专用心跳 (云端 DO 自动应答且不唤醒实例，也不会与被穿透应用的 ping 冲突)
         pingTimer = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
             try {
-              ws.send('ping');
+              ws.send(HEARTBEAT_PING);
             } catch {}
           }
         }, 25000);
@@ -391,17 +523,25 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
           if (buf.length < 3) return;
           const frameType = buf[0];
           const idLen = buf[1];
-          if (frameType !== FRAME_REQ_CHUNK || buf.length < 2 + idLen) return;
+          if (buf.length < 2 + idLen) return;
           const reqId = buf.subarray(2, 2 + idLen).toString('ascii');
           const payload = buf.subarray(2 + idLen);
-          const entry = activeReqs.get(reqId);
-          if (entry && !entry.req.destroyed) {
-            entry.req.write(payload);
+
+          if (frameType === FRAME_REQ_CHUNK) {
+            const entry = activeReqs.get(reqId);
+            if (entry && !entry.req.destroyed) {
+              entry.req.write(payload);
+            }
+          } else if (frameType === FRAME_WS_C2S_BIN) {
+            const wsEntry = activeWsUpstreams.get(reqId);
+            if (wsEntry && wsEntry.ws.readyState === WebSocket.OPEN) {
+              wsEntry.ws.send(payload);
+            }
           }
           return;
         }
 
-        if (typeof data !== 'string' || data === 'pong') return;
+        if (typeof data !== 'string' || data === HEARTBEAT_PONG || data === 'pong') return;
         let msg;
         try {
           msg = JSON.parse(data);
@@ -423,6 +563,21 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
               entry.req.destroy();
             } catch {}
             activeReqs.delete(msg.id);
+          }
+        } else if (msg.t === 'ws_open') {
+          handleIncomingWsOpen(ws, msg);
+        } else if (msg.t === 'ws_c2s_txt') {
+          const wsEntry = activeWsUpstreams.get(msg.id);
+          if (wsEntry && wsEntry.ws.readyState === WebSocket.OPEN && typeof msg.data === 'string') {
+            wsEntry.ws.send(msg.data);
+          }
+        } else if (msg.t === 'ws_close') {
+          const wsEntry = activeWsUpstreams.get(msg.id);
+          if (wsEntry) {
+            activeWsUpstreams.delete(msg.id);
+            try {
+              wsEntry.ws.close(sanitizeWsCloseCode(msg.code), msg.reason || '');
+            } catch {}
           }
         }
       };

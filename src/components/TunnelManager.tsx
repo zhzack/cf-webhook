@@ -46,6 +46,8 @@ function formatRelativeTime(ts?: number | null): string {
 
 function getMethodBadgeClass(method: string): string {
   switch (method.toUpperCase()) {
+    case 'WS':
+      return 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40';
     case 'GET':
       return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
     case 'POST':
@@ -61,6 +63,7 @@ function getMethodBadgeClass(method: string): string {
 }
 
 function getStatusBadgeClass(status: number): string {
+  if (status === 101) return 'text-cyan-300 bg-cyan-500/15 border-cyan-500/40';
   if (status >= 200 && status < 300) return 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30';
   if (status >= 300 && status < 400) return 'text-cyan-400 bg-cyan-500/10 border-cyan-500/30';
   if (status >= 400 && status < 500) return 'text-amber-400 bg-amber-500/10 border-amber-500/30';
@@ -149,6 +152,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
         const data = await fetchApi<{
           online: boolean;
           requestCount: number;
+          activeWsCount?: number;
           logs: TunnelTrafficLog[];
         }>(`/api/tunnels/${encodeURIComponent(slug)}/logs`);
         setLogs(data.logs || []);
@@ -159,6 +163,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                   ...t,
                   status: data.online ? 'online' : 'offline',
                   request_count: data.requestCount ?? t.request_count,
+                  active_ws_count: data.activeWsCount ?? 0,
                 }
               : t
           )
@@ -309,7 +314,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
               </span>
             </div>
             <p className="text-[11px] text-slate-400 truncate">
-              一行命令将本地或局域网 Web 服务暴露至 <span className="font-mono text-indigo-300">{meta.tunnelPrefix}&lt;name&gt;.{meta.rootDomain}</span>，支持 HTTPS、口令/SSO 保护与实时流量审计
+              一行命令将本地或局域网 Web 服务暴露至 <span className="font-mono text-indigo-300">{meta.tunnelPrefix}&lt;name&gt;.{meta.rootDomain}</span>，支持 HTTP + WebSocket 全双工透传、口令/SSO 保护与实时流量审计
             </p>
           </div>
         </div>
@@ -568,6 +573,9 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                           <div className="mt-1 flex items-center gap-3 text-[10px] text-slate-500 font-mono">
                             <span className="truncate">→ {item.local_target || 'http://127.0.0.1:3000'}</span>
                             <span className="flex-shrink-0">{item.request_count} 请求</span>
+                            {(item.active_ws_count || 0) > 0 && (
+                              <span className="flex-shrink-0 text-cyan-400">{item.active_ws_count} WS</span>
+                            )}
                             <span className="flex-shrink-0">{formatRelativeTime(item.last_connected_at)}</span>
                           </div>
                         </div>
@@ -643,6 +651,11 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                       />
                       {selectedTunnel.status === 'online' ? '在线服务中' : '离线'}
                     </span>
+                    {(selectedTunnel.active_ws_count || 0) > 0 && (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                        {selectedTunnel.active_ws_count} 活跃 WS
+                      </span>
+                    )}
                     <a
                       href={selectedTunnel.public_url}
                       target="_blank"

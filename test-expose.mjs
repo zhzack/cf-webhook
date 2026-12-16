@@ -76,9 +76,108 @@ function startMockIntranetServer() {
       res.end('Not Found');
     });
 
+    // 极简 RFC 6455 WebSocket Echo Server（测试文本/二进制/子协议/Cookie/ping 不冲突）
+    function encodeWsFrame(opcode, payloadBuf) {
+      const len = payloadBuf.length;
+      let header;
+      if (len < 126) {
+        header = Buffer.from([0x80 | opcode, len]);
+      } else if (len < 65536) {
+        header = Buffer.alloc(4);
+        header[0] = 0x80 | opcode;
+        header[1] = 126;
+        header.writeUInt16BE(len, 2);
+      } else {
+        header = Buffer.alloc(10);
+        header[0] = 0x80 | opcode;
+        header[1] = 127;
+        header.writeBigUInt64BE(BigInt(len), 2);
+      }
+      return Buffer.concat([header, payloadBuf]);
+    }
+
+    let wsClosedCount = 0;
+    let lastWsUpgradeHeaders = null;
+
+    server.on('upgrade', (req, socket) => {
+      if (!req.url?.startsWith('/ws')) {
+        socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      lastWsUpgradeHeaders = { ...req.headers };
+      const key = req.headers['sec-websocket-key'];
+      const accept = crypto
+        .createHash('sha1')
+        .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+        .digest('base64');
+      const reqProto = req.headers['sec-websocket-protocol'];
+      const protoLine = reqProto ? `Sec-WebSocket-Protocol: ${String(reqProto).split(',')[0].trim()}\r\n` : '';
+      socket.write(
+        `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n${protoLine}\r\n`
+      );
+
+      let buf = Buffer.alloc(0);
+      socket.on('data', (chunk) => {
+        buf = Buffer.concat([buf, chunk]);
+        while (buf.length >= 2) {
+          const opcode = buf[0] & 0x0f;
+          const masked = (buf[1] & 0x80) !== 0;
+          let payloadLen = buf[1] & 0x7f;
+          let offset = 2;
+          if (payloadLen === 126) {
+            if (buf.length < 4) return;
+            payloadLen = buf.readUInt16BE(2);
+            offset = 4;
+          } else if (payloadLen === 127) {
+            if (buf.length < 10) return;
+            payloadLen = Number(buf.readBigUInt64BE(2));
+            offset = 10;
+          }
+          const maskLen = masked ? 4 : 0;
+          if (buf.length < offset + maskLen + payloadLen) return;
+          const maskKey = masked ? buf.subarray(offset, offset + 4) : null;
+          offset += maskLen;
+          const payload = Buffer.from(buf.subarray(offset, offset + payloadLen));
+          buf = buf.subarray(offset + payloadLen);
+
+          if (maskKey) {
+            for (let i = 0; i < payload.length; i++) {
+              payload[i] ^= maskKey[i % 4];
+            }
+          }
+
+          if (opcode === 0x8) {
+            // Close frame
+            socket.write(encodeWsFrame(0x8, Buffer.alloc(0)));
+            socket.end();
+            return;
+          } else if (opcode === 0x1) {
+            // Text frame -> echo with prefix
+            const txt = payload.toString('utf8');
+            socket.write(encodeWsFrame(0x1, Buffer.from(`echo:${txt}`, 'utf8')));
+          } else if (opcode === 0x2) {
+            // Binary frame -> echo raw bytes
+            socket.write(encodeWsFrame(0x2, payload));
+          } else if (opcode === 0x9) {
+            // Ping -> Pong
+            socket.write(encodeWsFrame(0xa, payload));
+          }
+        }
+      });
+
+      socket.on('close', () => {
+        wsClosedCount += 1;
+      });
+    });
+
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address();
-      resolve({ server, port: addr.port });
+      resolve({
+        server,
+        port: addr.port,
+        getWsStats: () => ({ wsClosedCount, lastWsUpgradeHeaders }),
+      });
     });
   });
 }
@@ -119,8 +218,8 @@ function rawRequest({ method = 'GET', path = '/', host, headers = {}, body = nul
 }
 
 async function run() {
-  console.log('🚀 Starting EdgeNet Web Tunnel End-to-End Verification...\n');
-  const { server: mockServer, port: mockPort } = await startMockIntranetServer();
+  console.log('🚀 Starting EdgeNet Web Tunnel End-to-End Verification (HTTP + WebSocket)...\n');
+  const { server: mockServer, port: mockPort, getWsStats } = await startMockIntranetServer();
   console.log(`📡 Mock intranet web server listening on http://127.0.0.1:${mockPort}`);
 
   let cliProc = null;
@@ -248,6 +347,86 @@ async function run() {
     const noContentRes = await rawRequest({ host: TUNNEL_HOST, path: '/no-content' });
     assert(noContentRes.status === 204 && noContentRes.body.length === 0, '204 No Content handled without error');
 
+    // Step 10b: WebSocket Pass-Through (Vite HMR subprotocol, text, literal "ping", 64KB binary, close propagation)
+    console.log('\n🔄 Testing WebSocket full-duplex pass-through...');
+    const wsUrl = `${WORKER_ORIGIN.replace(/^http/, 'ws')}/ws/hmr?room=42`;
+    const visitorWs = new WebSocket(wsUrl, {
+      protocols: ['vite-hmr'],
+      headers: {
+        'X-Tunnel-Host': TUNNEL_HOST,
+        Cookie: 'auth_token=TOP_SECRET_JWT; ws_session=ok999',
+      },
+    });
+    visitorWs.binaryType = 'arraybuffer';
+
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('Visitor WS open timeout')), 8000);
+      visitorWs.onopen = () => {
+        clearTimeout(t);
+        resolve();
+      };
+      visitorWs.onerror = (e) => {
+        clearTimeout(t);
+        reject(new Error(`Visitor WS error: ${e.message}`));
+      };
+    });
+    assert(visitorWs.protocol === 'vite-hmr', 'WebSocket subprotocol negotiated (vite-hmr)');
+
+    const wsStatsAfterOpen = getWsStats();
+    assert(
+      wsStatsAfterOpen.lastWsUpgradeHeaders?.cookie?.includes('ws_session=ok999') &&
+        !wsStatsAfterOpen.lastWsUpgradeHeaders?.cookie?.includes('auth_token'),
+      'WebSocket upgrade forwarded app cookie and stripped SSO auth_token'
+    );
+
+    // Verify activeWsCount === 1
+    const midLogsRes = await fetch(`${WORKER_ORIGIN}/api/tunnels/${TUNNEL_SLUG}/logs`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const midLogsData = await midLogsRes.json();
+    assert(midLogsData.activeWsCount === 1, 'Tunnel status reports activeWsCount === 1 while WS open');
+
+    // Send literal "ping" (must NOT be swallowed by EdgeNet heartbeat!) and UTF-8 text
+    const sendAndWaitWs = (payload) =>
+      new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error('WS message echo timeout')), 5000);
+        visitorWs.onmessage = (ev) => {
+          clearTimeout(t);
+          resolve(ev.data);
+        };
+        visitorWs.send(payload);
+      });
+
+    const pingEcho = await sendAndWaitWs('ping');
+    assert(pingEcho === 'echo:ping', 'Literal "ping" WS message forwarded to intranet app without heartbeat collision');
+
+    const utf8Echo = await sendAndWaitWs('你好 EdgeNet WebSocket 🚀');
+    assert(utf8Echo === 'echo:你好 EdgeNet WebSocket 🚀', 'UTF-8 WebSocket text message echoed intact');
+
+    // Send 64KB binary WS message and verify SHA-256
+    const wsBinPayload = crypto.randomBytes(64 * 1024);
+    const expectedWsBinSha = crypto.createHash('sha256').update(wsBinPayload).digest('hex');
+    const wsBinReply = await sendAndWaitWs(wsBinPayload);
+    const actualWsBinSha = crypto.createHash('sha256').update(Buffer.from(wsBinReply)).digest('hex');
+    assert(actualWsBinSha === expectedWsBinSha, '64KB binary WebSocket frame echoed byte-for-byte (SHA-256 match)');
+
+    // Close visitor WS and verify propagation to local upstream WS server
+    await new Promise((resolve) => {
+      visitorWs.onclose = () => resolve();
+      visitorWs.close(1000, 'bye');
+    });
+    await new Promise((r) => setTimeout(r, 250));
+    assert(getWsStats().wsClosedCount >= 1, 'Visitor WebSocket close propagated to local intranet WS server');
+
+    const postWsLogsRes = await fetch(`${WORKER_ORIGIN}/api/tunnels/${TUNNEL_SLUG}/logs`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const postWsLogsData = await postWsLogsRes.json();
+    assert(
+      postWsLogsData.activeWsCount === 0 && postWsLogsData.logs.some((l) => l.method === 'WS' && l.status === 101),
+      'After WS close, activeWsCount === 0 and WS 101 logged in Traffic Inspector'
+    );
+
     // Step 11: Hot-reload Password Access Mode
     const patchPwdRes = await fetch(`${WORKER_ORIGIN}/api/tunnels/${TUNNEL_SLUG}`, {
       method: 'PATCH',
@@ -331,7 +510,7 @@ async function run() {
     });
     assert(delRes.status === 200, 'DELETE /api/tunnels/:slug cleaned up test tunnel');
 
-    console.log('\n🎉 ALL 15 EDGENET WEB TUNNEL E2E TESTS PASSED!');
+    console.log('\n🎉 ALL EDGENET HTTP + WEBSOCKET TUNNEL E2E TESTS PASSED!');
   } finally {
     if (cliProc && !cliProc.killed) {
       cliProc.kill('SIGINT');
