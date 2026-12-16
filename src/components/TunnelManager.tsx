@@ -81,6 +81,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
   const [quickSlug, setQuickSlug] = useState('demo');
   const [quickMode, setQuickMode] = useState<'public' | 'password' | 'sso'>('public');
   const [quickPassword, setQuickPassword] = useState('');
+  const [quickRunAsService, setQuickRunAsService] = useState(false);
   const [creating, setCreating] = useState(false);
 
   // 选中的隧道与流量检查器
@@ -112,7 +113,8 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
     target: string,
     slug: string,
     mode: 'public' | 'password' | 'sso',
-    pwd?: string
+    pwd?: string,
+    asService = false
   ) => {
     const cleanSlug = slug.trim().toLowerCase().replace(/^t-/, '').replace(/--+/g, '-') || 'demo';
     const rawTarget = target.trim() || '3000';
@@ -121,7 +123,14 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
     const pwdFlag = mode === 'password' && pwd ? ` --password ${pwd}` : '';
     const tokenFlag = token ? ` -k ${token}` : ' -k <YOUR_TOKEN>';
     const serverFlag = isLocal ? ` -s ${serverOrigin}` : '';
-    return `curl -sL ${serverOrigin}/cli.mjs | node - expose ${cleanTarget} -n ${cleanSlug}${modeFlag}${pwdFlag}${tokenFlag}${serverFlag}`;
+    const prefixCmd = asService ? 'service install expose' : 'expose';
+    return `curl -sL ${serverOrigin}/cli.mjs | node - ${prefixCmd} ${cleanTarget} -n ${cleanSlug}${modeFlag}${pwdFlag}${tokenFlag}${serverFlag}`;
+  };
+
+  const buildServiceControlCmd = (action: 'list' | 'stop' | 'start' | 'logs' | 'remove', slug?: string) => {
+    if (action === 'list') return 'node ~/.edgenet/cli.mjs service list';
+    const cleanSlug = (slug || 'demo').trim().toLowerCase().replace(/^t-/, '').replace(/--+/g, '-') || 'demo';
+    return `node ~/.edgenet/cli.mjs service ${action} ${cleanSlug}`;
   };
 
   const loadTunnels = useCallback(async (silent = false) => {
@@ -300,7 +309,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
       ? `https://${meta.tunnelPrefix}${cleanQuickSlug}--<子域>.${meta.rootDomain}`
       : `https://${meta.tunnelPrefix}${cleanQuickSlug}.${meta.rootDomain}`;
 
-  const quickOneLineCmd = buildCliCommand(quickPort, quickSlug, quickMode, quickPassword);
+  const quickOneLineCmd = buildCliCommand(quickPort, quickSlug, quickMode, quickPassword, quickRunAsService);
   const onlineCount = tunnels.filter((t) => t.status === 'online').length;
 
   return (
@@ -481,12 +490,38 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
               </div>
             )}
 
+            {/* 运行方式选择：前台临时运行 vs 注册为后台常驻服务 */}
+            <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-950/70 border border-slate-800/80">
+              <div>
+                <div className="text-[11px] font-medium text-slate-200">注册为系统后台服务（可选）</div>
+                <div className="text-[10px] text-slate-500">
+                  {quickRunAsService
+                    ? '支持 Linux systemd / macOS launchd / 后台守护，关闭终端不掉线，随时可停止与删除'
+                    : '默认前台运行，终端按 Ctrl+C 即停止'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickRunAsService((v) => !v)}
+                className={`relative inline-flex h-5 w-9 flex-shrink-0 items-center rounded-full transition-colors ${
+                  quickRunAsService ? 'bg-emerald-500' : 'bg-slate-700'
+                }`}
+                aria-label="切换后台服务模式"
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                    quickRunAsService ? 'translate-x-4' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
             {/* 一行运行命令 */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] text-slate-300 font-medium flex items-center gap-1.5">
                   <Terminal className="w-3.5 h-3.5 text-emerald-400" />
-                  在目标内网终端粘贴运行
+                  {quickRunAsService ? '一行注册并启动后台服务' : '在目标内网终端粘贴运行'}
                 </span>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -503,13 +538,46 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                     className="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold transition flex items-center gap-1"
                   >
                     {copiedKey === 'quick-cmd' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                    <span>{copiedKey === 'quick-cmd' ? '已复制' : '复制一行命令'}</span>
+                    <span>{copiedKey === 'quick-cmd' ? '已复制' : quickRunAsService ? '复制注册命令' : '复制一行命令'}</span>
                   </button>
                 </div>
               </div>
               <pre className="p-2.5 bg-slate-950 border border-slate-800 rounded-lg text-[11px] font-mono text-emerald-300 whitespace-pre-wrap break-all select-all leading-relaxed">
                 {quickOneLineCmd}
               </pre>
+
+              {quickRunAsService && (
+                <div className="pt-1 space-y-1.5">
+                  <div className="text-[10px] text-slate-400">后台服务快捷管理命令（点击即可复制）：</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {[
+                      { key: 'svc-list', label: '查看服务列表', cmd: buildServiceControlCmd('list') },
+                      { key: 'svc-logs', label: '查看运行日志', cmd: buildServiceControlCmd('logs', cleanQuickSlug) },
+                      { key: 'svc-stop', label: '关闭/暂停服务', cmd: buildServiceControlCmd('stop', cleanQuickSlug) },
+                      { key: 'svc-rm', label: '彻底删除服务', cmd: buildServiceControlCmd('remove', cleanQuickSlug), danger: true },
+                    ].map((act) => (
+                      <button
+                        key={act.key}
+                        type="button"
+                        onClick={() => copyText(act.cmd, act.key)}
+                        className={`px-2 py-1.5 rounded-lg border text-[11px] font-medium flex items-center justify-between transition ${
+                          act.danger
+                            ? 'bg-rose-950/30 hover:bg-rose-950/50 border-rose-500/30 text-rose-300'
+                            : 'bg-slate-950 hover:bg-slate-800 border-slate-800 text-slate-300'
+                        }`}
+                        title={act.cmd}
+                      >
+                        <span>{act.label}</span>
+                        {copiedKey === act.key ? (
+                          <Check className="w-3 h-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3 h-3 opacity-60" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </section>
 
@@ -687,13 +755,46 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                     </a>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       onClick={() => copyText(selectedTunnel.public_url, 'detail-url')}
                       className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 flex items-center gap-1.5 transition"
                     >
                       {copiedKey === 'detail-url' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                       <span>复制链接</span>
+                    </button>
+                    <button
+                      onClick={() =>
+                        copyText(
+                          buildCliCommand(
+                            selectedTunnel.local_target || '3000',
+                            selectedTunnel.slug,
+                            selectedTunnel.access_mode,
+                            selectedTunnel.access_password,
+                            true
+                          ),
+                          'detail-svc-install'
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-xs text-emerald-300 flex items-center gap-1.5 transition"
+                      title="复制一行命令，将此隧道注册为机器后台常驻服务"
+                    >
+                      {copiedKey === 'detail-svc-install' ? <Check className="w-3.5 h-3.5" /> : <Terminal className="w-3.5 h-3.5" />}
+                      <span>{copiedKey === 'detail-svc-install' ? '已复制注册命令' : '注册后台服务'}</span>
+                    </button>
+                    <button
+                      onClick={() => copyText(buildServiceControlCmd('stop', selectedTunnel.slug), 'detail-svc-stop')}
+                      className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-amber-300 transition"
+                      title={buildServiceControlCmd('stop', selectedTunnel.slug)}
+                    >
+                      {copiedKey === 'detail-svc-stop' ? '已复制' : '停服命令'}
+                    </button>
+                    <button
+                      onClick={() => copyText(buildServiceControlCmd('remove', selectedTunnel.slug), 'detail-svc-rm')}
+                      className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-rose-300 transition"
+                      title={buildServiceControlCmd('remove', selectedTunnel.slug)}
+                    >
+                      {copiedKey === 'detail-svc-rm' ? '已复制' : '删服命令'}
                     </button>
                     <button
                       onClick={handleClearLogs}

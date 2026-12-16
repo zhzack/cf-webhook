@@ -19,6 +19,10 @@ import http from 'node:http';
 import https from 'node:https';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
 
 const ANSI = {
   reset: '\x1b[0m',
@@ -64,9 +68,10 @@ function getArg(shortName, longName, defaultValue = '') {
 }
 
 const subcommand = args[0] || '';
+const isServiceSubcommand = subcommand === 'service' || subcommand === 'svc';
 const isExposeSubcommand = subcommand === 'expose' || subcommand === 'http' || subcommand === 'tunnel';
 const isProxySubcommand = subcommand === 'proxy';
-const hasHelp = args.includes('-h') || args.includes('--help') || args.length === 0;
+const hasHelp = (!isServiceSubcommand && (args.includes('-h') || args.includes('--help'))) || args.length === 0;
 
 if (hasHelp) {
   console.log(`
@@ -76,6 +81,16 @@ ${ANSI.bold}用法:${ANSI.reset}
   node cli.mjs expose <port|url> [选项]            一键将内网 Web 服务暴露到公网 HTTPS
   node cli.mjs proxy [选项]                        启动本地 HTTP/HTTPS 出站正向代理
   node cli.mjs -b <binId> -t <targetUrl> [选项]    启动入站 Webhook 实时转发
+  node cli.mjs service <install|list|start|stop|restart|logs|remove>  注册与管理后台常驻服务
+
+${ANSI.bold}后台服务管理 (service) 子命令:${ANSI.reset}
+  service install <expose|proxy|...> [原命令参数]  注册为系统后台服务并立即启动 (Linux systemd / macOS launchd / 后台守护)
+  service list                                     查看所有已注册的 EdgeNet 后台服务与运行状态
+  service stop <name>                              暂停/关闭指定后台服务
+  service start <name>                             重新启动已暂停的服务
+  service restart <name>                           重启指定服务
+  service logs <name> [-n 50]                      查看服务运行日志
+  service remove <name|--all>                      停止并彻底删除服务及开机自启配置 (别名: uninstall / delete / rm)
 
 ${ANSI.bold}内网穿透 (expose) 选项:${ANSI.reset}
   <port|url>               本地端口、内网网站或通配域名 (例如: 3000, http://192.168.1.10:8080, https://*.ap.immotors.com)
@@ -1010,9 +1025,601 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
 }
 
 // ==========================================
+// 2.5 跨平台后台服务注册与生命周期管理 (service)
+// ==========================================
+function getEdgeNetHome() {
+  return process.env.EDGENET_HOME || path.join(os.homedir(), '.edgenet');
+}
+
+function ensureDir(dirPath, mode = 0o700) {
+  fs.mkdirSync(dirPath, { recursive: true, mode });
+}
+
+function detectServiceBackend() {
+  const forced = process.env.EDGENET_SERVICE_BACKEND;
+  if (forced && ['systemd-user', 'launchd', 'daemon'].includes(forced)) {
+    return forced;
+  }
+  if (process.platform === 'linux') {
+    try {
+      const check = spawnSync('systemctl', ['--user', 'list-units', '--no-pager', '--no-legend'], {
+        stdio: 'ignore',
+        timeout: 2500,
+      });
+      if (check.status === 0) return 'systemd-user';
+    } catch {}
+    return 'daemon';
+  }
+  if (process.platform === 'darwin') {
+    return 'launchd';
+  }
+  return 'daemon';
+}
+
+function sanitizeServiceName(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^edgenet-/, '')
+    .replace(/^t-/, '')
+    .replace(/[^a-z0-9_-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 40);
+}
+
+function escapeSystemdArg(arg) {
+  const s = String(arg);
+  if (/^[a-zA-Z0-9_./:@=+-]+$/.test(s)) return s;
+  return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+function escapeXml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function stripTokenFromArgs(rawArgs) {
+  const cleaned = [];
+  let extractedToken = '';
+  for (let i = 0; i < rawArgs.length; i++) {
+    const a = rawArgs[i];
+    if (a === '-k' || a === '--token') {
+      if (rawArgs[i + 1] && !rawArgs[i + 1].startsWith('-')) {
+        extractedToken = rawArgs[i + 1];
+        i++;
+      }
+      continue;
+    }
+    if (a.startsWith('--token=')) {
+      extractedToken = a.slice(8);
+      continue;
+    }
+    if (a === '--service-name') {
+      i++;
+      continue;
+    }
+    if (a.startsWith('--service-name=')) {
+      continue;
+    }
+    cleaned.push(a);
+  }
+  return { cleanedArgs: cleaned, extractedToken: extractedToken || process.env.EDGENET_TOKEN || process.env.WEBHOOK_TOKEN || '' };
+}
+
+function deriveServiceName(innerArgs, explicitName) {
+  if (explicitName) return sanitizeServiceName(explicitName);
+  const sub = innerArgs[0] || '';
+  if (sub === 'expose' || sub === 'http' || sub === 'tunnel') {
+    for (let i = 1; i < innerArgs.length; i++) {
+      if ((innerArgs[i] === '-n' || innerArgs[i] === '--name' || innerArgs[i] === '--slug') && innerArgs[i + 1]) {
+        return sanitizeServiceName(innerArgs[i + 1]);
+      }
+      if (innerArgs[i].startsWith('--name=')) return sanitizeServiceName(innerArgs[i].slice(7));
+      if (innerArgs[i].startsWith('--slug=')) return sanitizeServiceName(innerArgs[i].slice(7));
+    }
+    const target = innerArgs[1] && !innerArgs[1].startsWith('-') ? innerArgs[1] : '3000';
+    return sanitizeServiceName(`expose-${target}`);
+  }
+  if (sub === 'proxy') {
+    let port = '8787';
+    for (let i = 1; i < innerArgs.length; i++) {
+      if ((innerArgs[i] === '-p' || innerArgs[i] === '--port') && innerArgs[i + 1]) port = innerArgs[i + 1];
+    }
+    return sanitizeServiceName(`proxy-${port}`);
+  }
+  for (let i = 0; i < innerArgs.length; i++) {
+    if ((innerArgs[i] === '-b' || innerArgs[i] === '--bin') && innerArgs[i + 1]) {
+      return sanitizeServiceName(`bin-${innerArgs[i + 1]}`);
+    }
+  }
+  return `svc-${crypto.randomBytes(3).toString('hex')}`;
+}
+
+function isPidAlive(pid) {
+  if (!pid || Number.isNaN(pid)) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readServiceMeta(servicesDir, name) {
+  const metaPath = path.join(servicesDir, `${name}.json`);
+  if (!fs.existsSync(metaPath)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function getServiceRuntimeStatus(meta) {
+  if (!meta) return { running: false, detail: 'not found' };
+  if (meta.backend === 'systemd-user') {
+    const res = spawnSync('systemctl', ['--user', 'is-active', `${meta.unitName}.service`], { encoding: 'utf8' });
+    const state = (res.stdout || '').trim() || 'inactive';
+    let pid = '';
+    if (state === 'active') {
+      const pRes = spawnSync('systemctl', ['--user', 'show', '-p', 'MainPID', '--value', `${meta.unitName}.service`], {
+        encoding: 'utf8',
+      });
+      pid = (pRes.stdout || '').trim();
+    }
+    return { running: state === 'active', detail: state, pid: pid && pid !== '0' ? pid : '' };
+  }
+  if (meta.backend === 'launchd') {
+    const res = spawnSync('launchctl', ['list', meta.launchdLabel], { encoding: 'utf8' });
+    const running = res.status === 0;
+    return { running, detail: running ? 'loaded' : 'stopped', pid: '' };
+  }
+  // daemon fallback
+  if (meta.pidPath && fs.existsSync(meta.pidPath)) {
+    const pid = parseInt(fs.readFileSync(meta.pidPath, 'utf8').trim(), 10);
+    if (isPidAlive(pid)) {
+      return { running: true, detail: 'running', pid: String(pid) };
+    }
+  }
+  return { running: false, detail: 'stopped', pid: '' };
+}
+
+function startDaemonProcess(meta) {
+  ensureDir(path.dirname(meta.logPath), 0o700);
+  ensureDir(path.dirname(meta.pidPath), 0o700);
+  const env = { ...process.env };
+  if (meta.envPath && fs.existsSync(meta.envPath)) {
+    const lines = fs.readFileSync(meta.envPath, 'utf8').split(/\r?\n/);
+    for (const line of lines) {
+      const eq = line.indexOf('=');
+      if (eq > 0) {
+        env[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
+      }
+    }
+  }
+  const logFd = fs.openSync(meta.logPath, 'a', 0o600);
+  const child = spawn(meta.nodePath, [meta.cliPath, ...meta.args], {
+    detached: true,
+    stdio: ['ignore', logFd, logFd],
+    env,
+  });
+  child.unref();
+  fs.closeSync(logFd);
+  fs.writeFileSync(meta.pidPath, String(child.pid), { mode: 0o600 });
+  return child.pid;
+}
+
+function stopServiceInstance(meta) {
+  if (!meta) return;
+  if (meta.backend === 'systemd-user') {
+    spawnSync('systemctl', ['--user', 'stop', `${meta.unitName}.service`], { stdio: 'ignore' });
+    return;
+  }
+  if (meta.backend === 'launchd') {
+    if (meta.plistPath && fs.existsSync(meta.plistPath)) {
+      spawnSync('launchctl', ['unload', meta.plistPath], { stdio: 'ignore' });
+    }
+    return;
+  }
+  if (meta.pidPath && fs.existsSync(meta.pidPath)) {
+    const pid = parseInt(fs.readFileSync(meta.pidPath, 'utf8').trim(), 10);
+    if (isPidAlive(pid)) {
+      try {
+        process.kill(pid, 'SIGTERM');
+      } catch {}
+    }
+    try {
+      fs.unlinkSync(meta.pidPath);
+    } catch {}
+  }
+}
+
+async function ensureLocalCliInstalled(cliDestPath, srvUrl) {
+  const runningScript = process.argv[1];
+  if (runningScript && runningScript !== '-' && fs.existsSync(runningScript)) {
+    const resolvedSrc = path.resolve(runningScript);
+    const resolvedDst = path.resolve(cliDestPath);
+    if (resolvedSrc !== resolvedDst) {
+      fs.copyFileSync(resolvedSrc, resolvedDst);
+      try {
+        fs.chmodSync(resolvedDst, 0o755);
+      } catch {}
+    }
+    return;
+  }
+
+  // 当通过 `curl ... | node - service install ...` 管道运行时，自动拉取并持久化 cli.mjs 到本地
+  const cliUrl = `${srvUrl}/cli.mjs`;
+  const res = await fetch(cliUrl);
+  if (!res.ok) {
+    throw new Error(`无法从 ${cliUrl} 下载客户端脚本 (HTTP ${res.status})`);
+  }
+  const code = await res.text();
+  fs.writeFileSync(cliDestPath, code, { mode: 0o755 });
+}
+
+async function handleServiceCommand() {
+  const action = (args[1] || '').toLowerCase();
+  const homeDir = getEdgeNetHome();
+  const servicesDir = path.join(homeDir, 'services');
+  const logsDir = path.join(homeDir, 'logs');
+  const pidsDir = path.join(homeDir, 'pids');
+  const cliDestPath = path.join(homeDir, 'cli.mjs');
+
+  ensureDir(homeDir, 0o700);
+  ensureDir(servicesDir, 0o700);
+  ensureDir(logsDir, 0o700);
+  ensureDir(pidsDir, 0o700);
+
+  if (!action || action === 'help' || action === '-h' || action === '--help') {
+    console.log(`
+${ANSI.bold}${ANSI.cyan}🛠️ EdgeNet 后台服务管理 (Service Manager)${ANSI.reset}
+
+${ANSI.bold}用法:${ANSI.reset}
+  node ~/.edgenet/cli.mjs service install <expose|proxy|...> [参数]   注册为后台常驻服务并启动
+  node ~/.edgenet/cli.mjs service list                                查看所有已注册服务状态
+  node ~/.edgenet/cli.mjs service stop <name>                         停止/关闭指定服务
+  node ~/.edgenet/cli.mjs service start <name>                        启动指定服务
+  node ~/.edgenet/cli.mjs service restart <name>                      重启指定服务
+  node ~/.edgenet/cli.mjs service logs <name> [-n 50]                 查看服务日志
+  node ~/.edgenet/cli.mjs service remove <name|--all>                 停止并彻底删除服务
+`);
+    process.exit(0);
+  }
+
+  // 1. 注册并启动后台服务
+  if (action === 'install' || action === 'add' || action === 'create') {
+    const innerRawArgs = args.slice(2);
+    if (innerRawArgs.length === 0) {
+      console.error(`${ANSI.red}❌ 缺少服务运行参数，例如: service install expose 3000 -n demo -k <token>${ANSI.reset}`);
+      process.exit(1);
+    }
+
+    const explicitSvcName = getArg('', 'service-name', '');
+    const serviceName = deriveServiceName(innerRawArgs, explicitSvcName);
+    if (!serviceName) {
+      console.error(`${ANSI.red}❌ 无法确定有效的服务名称，请通过 -n <name> 或 --service-name <name> 指定。${ANSI.reset}`);
+      process.exit(1);
+    }
+
+    const { cleanedArgs, extractedToken } = stripTokenFromArgs(innerRawArgs);
+    await ensureLocalCliInstalled(cliDestPath, serverUrl);
+
+    const existing = readServiceMeta(servicesDir, serviceName);
+    if (existing) {
+      stopServiceInstance(existing);
+    }
+
+    const backend = detectServiceBackend();
+    const unitName = `edgenet-${serviceName}`;
+    const launchdLabel = `xyz.b1uegrey.edgenet.${serviceName}`;
+    const logPath = path.join(logsDir, `${serviceName}.log`);
+    const pidPath = path.join(pidsDir, `${serviceName}.pid`);
+    const envPath = path.join(servicesDir, `${serviceName}.env`);
+    const nodePath = process.execPath;
+
+    const envLines = [];
+    if (extractedToken) envLines.push(`EDGENET_TOKEN=${extractedToken}`);
+    if (serverUrl) envLines.push(`EDGENET_SERVER=${serverUrl}`);
+    fs.writeFileSync(envPath, envLines.join('\n') + (envLines.length ? '\n' : ''), { mode: 0o600 });
+
+    const meta = {
+      name: serviceName,
+      unitName,
+      launchdLabel,
+      backend,
+      args: cleanedArgs,
+      nodePath,
+      cliPath: cliDestPath,
+      logPath,
+      pidPath,
+      envPath,
+      unitPath: '',
+      plistPath: '',
+      createdAt: Date.now(),
+    };
+
+    if (backend === 'systemd-user') {
+      const systemdDir = path.join(os.homedir(), '.config', 'systemd', 'user');
+      ensureDir(systemdDir, 0o755);
+      const unitPath = path.join(systemdDir, `${unitName}.service`);
+      meta.unitPath = unitPath;
+
+      const execStart = [nodePath, cliDestPath, ...cleanedArgs].map(escapeSystemdArg).join(' ');
+      const unitContent = `[Unit]
+Description=EdgeNet Tunnel Service (${serviceName})
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=${envPath}
+ExecStart=${execStart}
+Restart=on-failure
+RestartSec=3
+StandardOutput=append:${logPath}
+StandardError=append:${logPath}
+
+[Install]
+WantedBy=default.target
+`;
+      fs.writeFileSync(unitPath, unitContent, { mode: 0o600 });
+
+      const reloadRes = spawnSync('systemctl', ['--user', 'daemon-reload'], { encoding: 'utf8' });
+      const enableRes = spawnSync('systemctl', ['--user', 'enable', '--now', `${unitName}.service`], {
+        encoding: 'utf8',
+      });
+      if (reloadRes.status !== 0 || enableRes.status !== 0) {
+        console.error(`${ANSI.red}❌ systemd 服务启动失败: ${enableRes.stderr || reloadRes.stderr || 'unknown'}${ANSI.reset}`);
+        process.exit(1);
+      }
+      // 尝试静默开启 linger，保证用户退出 SSH 会话后后台服务仍持续运行
+      try {
+        spawnSync('loginctl', ['enable-linger', os.userInfo().username], { stdio: 'ignore', timeout: 2000 });
+      } catch {}
+    } else if (backend === 'launchd') {
+      const agentsDir = path.join(os.homedir(), 'Library', 'LaunchAgents');
+      ensureDir(agentsDir, 0o755);
+      const plistPath = path.join(agentsDir, `${launchdLabel}.plist`);
+      meta.plistPath = plistPath;
+
+      const progArgsXml = [nodePath, cliDestPath, ...cleanedArgs]
+        .map((a) => `    <string>${escapeXml(a)}</string>`)
+        .join('\n');
+      const envEntriesXml = [
+        extractedToken ? `    <key>EDGENET_TOKEN</key>\n    <string>${escapeXml(extractedToken)}</string>` : '',
+        serverUrl ? `    <key>EDGENET_SERVER</key>\n    <string>${escapeXml(serverUrl)}</string>` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const plistContent = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${escapeXml(launchdLabel)}</string>
+  <key>ProgramArguments</key>
+  <array>
+${progArgsXml}
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+${envEntriesXml}
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>${escapeXml(logPath)}</string>
+  <key>StandardErrorPath</key>
+  <string>${escapeXml(logPath)}</string>
+</dict>
+</plist>
+`;
+      fs.writeFileSync(plistPath, plistContent, { mode: 0o600 });
+      spawnSync('launchctl', ['unload', plistPath], { stdio: 'ignore' });
+      const loadRes = spawnSync('launchctl', ['load', '-w', plistPath], { encoding: 'utf8' });
+      if (loadRes.status !== 0) {
+        console.error(`${ANSI.red}❌ launchd 服务加载失败: ${loadRes.stderr || 'unknown'}${ANSI.reset}`);
+        process.exit(1);
+      }
+    } else {
+      startDaemonProcess(meta);
+    }
+
+    fs.writeFileSync(path.join(servicesDir, `${serviceName}.json`), JSON.stringify(meta, null, 2), { mode: 0o600 });
+
+    const backendLabel =
+      backend === 'systemd-user'
+        ? 'Linux systemd --user (开机自启 + 异常自动拉起)'
+        : backend === 'launchd'
+          ? 'macOS launchd LaunchAgent (开机自启 + 异常自动拉起)'
+          : '后台守护进程 (Detached Daemon)';
+
+    console.log(`
+${ANSI.green}${ANSI.bold}✔ EdgeNet 后台服务注册并启动成功！${ANSI.reset}
+  ${ANSI.dim}• 服务名称:${ANSI.reset}  ${ANSI.bold}${ANSI.cyan}${serviceName}${ANSI.reset} (${unitName})
+  ${ANSI.dim}• 托管引擎:${ANSI.reset}  ${backendLabel}
+  ${ANSI.dim}• 运行指令:${ANSI.reset}  ${ANSI.dim}${cleanedArgs.join(' ')}${ANSI.reset}
+  ${ANSI.dim}• 日志文件:${ANSI.reset}  ${ANSI.dim}${logPath}${ANSI.reset}
+
+${ANSI.bold}常用管理命令:${ANSI.reset}
+  ${ANSI.dim}查看状态:${ANSI.reset}  node ${cliDestPath} service list
+  ${ANSI.dim}查看日志:${ANSI.reset}  node ${cliDestPath} service logs ${serviceName}
+  ${ANSI.dim}暂停关闭:${ANSI.reset}  node ${cliDestPath} service stop ${serviceName}
+  ${ANSI.dim}彻底删除:${ANSI.reset}  node ${cliDestPath} service remove ${serviceName}
+`);
+    process.exit(0);
+  }
+
+  // 2. 查看所有服务列表
+  if (action === 'list' || action === 'ls' || action === 'status') {
+    const files = fs.readdirSync(servicesDir).filter((f) => f.endsWith('.json'));
+    if (files.length === 0) {
+      console.log(`${ANSI.dim}当前没有任何已注册的 EdgeNet 后台服务。${ANSI.reset}`);
+      process.exit(0);
+    }
+    console.log(`\n${ANSI.bold}${ANSI.cyan}⚡ EdgeNet 已注册后台服务 (${files.length})${ANSI.reset}\n`);
+    for (const file of files) {
+      const meta = readServiceMeta(servicesDir, file.replace(/\.json$/, ''));
+      if (!meta) continue;
+      const st = getServiceRuntimeStatus(meta);
+      const statusBadge = st.running
+        ? `${ANSI.green}● 运行中${st.pid ? ` (PID ${st.pid})` : ''}${ANSI.reset}`
+        : `${ANSI.dim}○ 已停止 (${st.detail})${ANSI.reset}`;
+      console.log(`  ${ANSI.bold}${meta.name.padEnd(16)}${ANSI.reset} ${statusBadge.padEnd(28)} ${ANSI.dim}[${meta.backend}]${ANSI.reset} ${meta.args.join(' ')}`);
+    }
+    console.log('');
+    process.exit(0);
+  }
+
+  // 3. 停止服务
+  if (action === 'stop') {
+    const targetName = sanitizeServiceName(args[2] || '');
+    if (!targetName) {
+      console.error(`${ANSI.red}❌ 请指定服务名，例如: service stop demo${ANSI.reset}`);
+      process.exit(1);
+    }
+    const meta = readServiceMeta(servicesDir, targetName);
+    if (!meta) {
+      console.error(`${ANSI.red}❌ 未找到名为 "${targetName}" 的服务。运行 service list 查看已有服务。${ANSI.reset}`);
+      process.exit(1);
+    }
+    stopServiceInstance(meta);
+    console.log(`${ANSI.yellow}⏹ 已停止服务: ${targetName}${ANSI.reset} (配置已保留，可执行 service start ${targetName} 恢复，或 service remove ${targetName} 删除)`);
+    process.exit(0);
+  }
+
+  // 4. 启动 / 重启服务
+  if (action === 'start' || action === 'restart') {
+    const targetName = sanitizeServiceName(args[2] || '');
+    if (!targetName) {
+      console.error(`${ANSI.red}❌ 请指定服务名，例如: service ${action} demo${ANSI.reset}`);
+      process.exit(1);
+    }
+    const meta = readServiceMeta(servicesDir, targetName);
+    if (!meta) {
+      console.error(`${ANSI.red}❌ 未找到名为 "${targetName}" 的服务。${ANSI.reset}`);
+      process.exit(1);
+    }
+    if (action === 'restart') {
+      stopServiceInstance(meta);
+    }
+    if (meta.backend === 'systemd-user') {
+      const verb = action === 'restart' ? 'restart' : 'start';
+      const r = spawnSync('systemctl', ['--user', verb, `${meta.unitName}.service`], { encoding: 'utf8' });
+      if (r.status !== 0) {
+        console.error(`${ANSI.red}❌ 操作失败: ${r.stderr || 'unknown'}${ANSI.reset}`);
+        process.exit(1);
+      }
+    } else if (meta.backend === 'launchd') {
+      if (meta.plistPath && fs.existsSync(meta.plistPath)) {
+        spawnSync('launchctl', ['unload', meta.plistPath], { stdio: 'ignore' });
+        spawnSync('launchctl', ['load', '-w', meta.plistPath], { stdio: 'ignore' });
+      }
+    } else {
+      const st = getServiceRuntimeStatus(meta);
+      if (!st.running) {
+        startDaemonProcess(meta);
+      }
+    }
+    console.log(`${ANSI.green}▶ 服务 ${targetName} 已${action === 'restart' ? '重启' : '启动'}。${ANSI.reset}`);
+    process.exit(0);
+  }
+
+  // 5. 查看服务日志
+  if (action === 'logs' || action === 'log') {
+    const targetName = sanitizeServiceName(args[2] || '');
+    if (!targetName) {
+      console.error(`${ANSI.red}❌ 请指定服务名，例如: service logs demo${ANSI.reset}`);
+      process.exit(1);
+    }
+    const meta = readServiceMeta(servicesDir, targetName);
+    if (!meta || !fs.existsSync(meta.logPath)) {
+      console.error(`${ANSI.red}❌ 未找到服务 "${targetName}" 的日志文件。${ANSI.reset}`);
+      process.exit(1);
+    }
+    const linesCount = parseInt(getArg('n', 'lines', '50'), 10) || 50;
+    const content = fs.readFileSync(meta.logPath, 'utf8');
+    const tailLines = content.split(/\r?\n/).slice(-linesCount).join('\n');
+    console.log(tailLines || `${ANSI.dim}(日志为空)${ANSI.reset}`);
+    process.exit(0);
+  }
+
+  // 6. 彻底卸载删除服务
+  if (action === 'remove' || action === 'rm' || action === 'delete' || action === 'uninstall') {
+    const targetArg = args[2] || '';
+    const removeAll = targetArg === '--all' || args.includes('--all');
+    const names = removeAll
+      ? fs.readdirSync(servicesDir).filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, ''))
+      : [sanitizeServiceName(targetArg)].filter(Boolean);
+
+    if (names.length === 0) {
+      console.error(`${ANSI.red}❌ 请指定要删除的服务名，例如: service remove demo 或 service remove --all${ANSI.reset}`);
+      process.exit(1);
+    }
+
+    let removed = 0;
+    for (const name of names) {
+      const meta = readServiceMeta(servicesDir, name);
+      if (!meta) {
+        console.warn(`${ANSI.yellow}⚠️ 未找到服务 "${name}"，已跳过。${ANSI.reset}`);
+        continue;
+      }
+      stopServiceInstance(meta);
+      if (meta.backend === 'systemd-user') {
+        spawnSync('systemctl', ['--user', 'disable', '--now', `${meta.unitName}.service`], { stdio: 'ignore' });
+        if (meta.unitPath && fs.existsSync(meta.unitPath)) {
+          try { fs.unlinkSync(meta.unitPath); } catch {}
+        }
+        spawnSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' });
+      } else if (meta.backend === 'launchd') {
+        if (meta.plistPath && fs.existsSync(meta.plistPath)) {
+          spawnSync('launchctl', ['unload', '-w', meta.plistPath], { stdio: 'ignore' });
+          try { fs.unlinkSync(meta.plistPath); } catch {}
+        }
+      }
+      for (const fp of [
+        path.join(servicesDir, `${name}.json`),
+        meta.envPath,
+        meta.pidPath,
+        meta.logPath,
+      ]) {
+        if (fp && fs.existsSync(fp)) {
+          try { fs.unlinkSync(fp); } catch {}
+        }
+      }
+      removed++;
+      console.log(`${ANSI.green}🗑 已停止并彻底删除后台服务: ${name}${ANSI.reset}`);
+    }
+    if (removed === 0) process.exit(1);
+    process.exit(0);
+  }
+
+  console.error(`${ANSI.red}❌ 未知的 service 子命令: ${action}${ANSI.reset}`);
+  console.error(`支持: install | list | start | stop | restart | logs | remove`);
+  process.exit(1);
+}
+
+// ==========================================
 // 3. 路由启动
 // ==========================================
-if (isExposeSubcommand) {
+if (isServiceSubcommand) {
+  handleServiceCommand().catch((err) => {
+    console.error(`${ANSI.red}❌ 服务管理执行失败: ${err.message}${ANSI.reset}`);
+    process.exit(1);
+  });
+} else if (isExposeSubcommand) {
   startExposeTunnel();
 } else {
   let proxyPort = 0;
