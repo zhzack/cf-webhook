@@ -392,6 +392,10 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
     }
     // 将 Host 设为内网服务自身主机名，完美兼容 Vite / Next.js / Webpack DevServer 的 Host 校验
     outHeaders['Host'] = targetUrlObj.host;
+    // 默认请求明文响应交由 Cloudflare 边缘统一压缩，防止双重压缩乱码
+    if (!outHeaders['accept-encoding'] && !outHeaders['Accept-Encoding']) {
+      outHeaders['Accept-Encoding'] = 'identity';
+    }
 
     const isHttpsTarget = targetUrlObj.protocol === 'https:';
     const transport = isHttpsTarget ? https : http;

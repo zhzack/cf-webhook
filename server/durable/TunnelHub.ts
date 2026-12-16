@@ -35,6 +35,7 @@ const HOP_BY_HOP_REQ_HEADERS = new Set([
   'x-forwarded-host',
   'x-forwarded-proto',
   'x-tunnel-host',
+  'accept-encoding',
   'sec-websocket-key',
   'sec-websocket-version',
   'sec-websocket-extensions',
@@ -663,6 +664,8 @@ export class TunnelHub extends DurableObject<Env> {
     forwardHeaders.push(['x-forwarded-host', rawHostWithPort]);
     forwardHeaders.push(['x-forwarded-proto', url.protocol.replace(':', '')]);
     forwardHeaders.push(['x-forwarded-for', clientIp]);
+    // 要求内网源站返回未压缩明文流，交由 Cloudflare 边缘按访客能力统一进行 brotli/zstd/gzip 压缩，彻底避免二次压缩乱码
+    forwardHeaders.push(['accept-encoding', 'identity']);
 
     const pathWithQuery = url.pathname + url.search;
 
@@ -1166,7 +1169,15 @@ export class TunnelHub extends DurableObject<Env> {
             } catch {}
           },
         });
-        entry.resolveResponse(new Response(stream, { status, statusText, headers: resHeaders }));
+        // 若内网源站仍然强制返回了已压缩内容 (如预压缩静态文件)，使用 Cloudflare Workers encodeBody: 'manual' 防止二次压缩或剥离 Content-Encoding
+        const hasEncoding = resHeaders.has('content-encoding');
+        const init: ResponseInit & { encodeBody?: 'automatic' | 'manual' } = {
+          status,
+          statusText,
+          headers: resHeaders,
+          ...(hasEncoding ? { encodeBody: 'manual' } : {}),
+        };
+        entry.resolveResponse(new Response(stream, init));
       }
       return;
     }
