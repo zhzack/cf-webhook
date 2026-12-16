@@ -18,6 +18,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 
 const ANSI = {
   reset: '\x1b[0m',
@@ -382,7 +383,7 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
       for (const [k, v] of msg.headers) {
         if (!k) continue;
         const lower = k.toLowerCase();
-        if (lower === 'host' || lower === 'connection' || lower === 'transfer-encoding') continue;
+        if (lower === 'host' || lower === 'connection' || lower === 'transfer-encoding' || lower === 'accept-encoding') continue;
         if (outHeaders[k] !== undefined) {
           outHeaders[k] = Array.isArray(outHeaders[k]) ? [...outHeaders[k], v] : [outHeaders[k], v];
         } else {
@@ -392,10 +393,6 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
     }
     // 将 Host 设为内网服务自身主机名，完美兼容 Vite / Next.js / Webpack DevServer 的 Host 校验
     outHeaders['Host'] = targetUrlObj.host;
-    // 默认请求明文响应交由 Cloudflare 边缘统一压缩，防止双重压缩乱码
-    if (!outHeaders['accept-encoding'] && !outHeaders['Accept-Encoding']) {
-      outHeaders['Accept-Encoding'] = 'identity';
-    }
 
     const isHttpsTarget = targetUrlObj.protocol === 'https:';
     const transport = isHttpsTarget ? https : http;
@@ -411,9 +408,23 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
     const localReq = transport.request(reqOptions, (localRes) => {
       const status = localRes.statusCode || 200;
       const statusText = localRes.statusMessage || '';
+      const rawEncoding = String(localRes.headers['content-encoding'] || '').trim().toLowerCase();
+      let decoder = null;
+      if (rawEncoding === 'gzip' || rawEncoding === 'x-gzip') {
+        decoder = zlib.createGunzip();
+      } else if (rawEncoding === 'deflate') {
+        decoder = zlib.createInflate();
+      } else if (rawEncoding === 'br') {
+        decoder = zlib.createBrotliDecompress();
+      }
+
       const headerPairs = [];
       for (let i = 0; i < localRes.rawHeaders.length; i += 2) {
-        headerPairs.push([localRes.rawHeaders[i], localRes.rawHeaders[i + 1] ?? '']);
+        const hk = localRes.rawHeaders[i];
+        const hv = localRes.rawHeaders[i + 1] ?? '';
+        const lower = hk.toLowerCase();
+        if (decoder && (lower === 'content-encoding' || lower === 'content-length')) continue;
+        headerPairs.push([hk, hv]);
       }
 
       if (ws.readyState === WebSocket.OPEN) {
@@ -428,14 +439,15 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
         );
       }
 
+      const bodyStream = decoder ? localRes.pipe(decoder) : localRes;
       let resBytes = 0;
-      localRes.on('data', (chunk) => {
+      bodyStream.on('data', (chunk) => {
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         resBytes += buf.length;
         sendBinaryChunks(ws, FRAME_RES_CHUNK, reqId, buf);
       });
 
-      localRes.on('end', () => {
+      bodyStream.on('end', () => {
         activeReqs.delete(reqId);
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ t: 'res_end', id: reqId }));
@@ -459,12 +471,14 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
         );
       });
 
-      localRes.on('error', (err) => {
+      const handleStreamErr = (err) => {
         activeReqs.delete(reqId);
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ t: 'res_err', id: reqId, message: err.message }));
         }
-      });
+      };
+      localRes.on('error', handleStreamErr);
+      if (decoder) decoder.on('error', handleStreamErr);
     });
 
     localReq.on('error', (err) => {

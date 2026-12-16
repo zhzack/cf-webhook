@@ -664,8 +664,7 @@ export class TunnelHub extends DurableObject<Env> {
     forwardHeaders.push(['x-forwarded-host', rawHostWithPort]);
     forwardHeaders.push(['x-forwarded-proto', url.protocol.replace(':', '')]);
     forwardHeaders.push(['x-forwarded-for', clientIp]);
-    // 要求内网源站返回未压缩明文流，交由 Cloudflare 边缘按访客能力统一进行 brotli/zstd/gzip 压缩，彻底避免二次压缩乱码
-    forwardHeaders.push(['accept-encoding', 'identity']);
+    // 故意不透传 Accept-Encoding，让内网源站优先返回明文，统一交由 Cloudflare 边缘按访客能力压缩
 
     const pathWithQuery = url.pathname + url.search;
 
@@ -1128,10 +1127,26 @@ export class TunnelHub extends DurableObject<Env> {
       const resHeadersRecord: Record<string, string> = {};
       const incomingHeaders: [string, string][] = Array.isArray(msg.headers) ? msg.headers : [];
 
+      // 先检测源站是否返回了 gzip/deflate 压缩流（跨 Durable Object 边界时 CF 会剥离 Content-Encoding 导致乱码，必须在 DO 内先解压）
+      let sourceEncoding = '';
+      for (const [rawKey, rawVal] of incomingHeaders) {
+        if (rawKey && rawKey.toLowerCase() === 'content-encoding') {
+          sourceEncoding = String(rawVal || '').trim().toLowerCase();
+          break;
+        }
+      }
+      const decompressAlgo: 'gzip' | 'deflate' | null =
+        sourceEncoding === 'gzip' || sourceEncoding === 'x-gzip'
+          ? 'gzip'
+          : sourceEncoding === 'deflate'
+            ? 'deflate'
+            : null;
+
       for (const [rawKey, rawVal] of incomingHeaders) {
         if (!rawKey) continue;
         const lower = rawKey.toLowerCase();
         if (HOP_BY_HOP_RES_HEADERS.has(lower)) continue;
+        if (decompressAlgo && (lower === 'content-encoding' || lower === 'content-length')) continue;
 
         let finalVal = String(rawVal ?? '');
         if (lower === 'set-cookie') {
@@ -1169,15 +1184,10 @@ export class TunnelHub extends DurableObject<Env> {
             } catch {}
           },
         });
-        // 若内网源站仍然强制返回了已压缩内容 (如预压缩静态文件)，使用 Cloudflare Workers encodeBody: 'manual' 防止二次压缩或剥离 Content-Encoding
-        const hasEncoding = resHeaders.has('content-encoding');
-        const init: ResponseInit & { encodeBody?: 'automatic' | 'manual' } = {
-          status,
-          statusText,
-          headers: resHeaders,
-          ...(hasEncoding ? { encodeBody: 'manual' } : {}),
-        };
-        entry.resolveResponse(new Response(stream, init));
+        const finalStream = decompressAlgo
+          ? stream.pipeThrough(new DecompressionStream(decompressAlgo) as unknown as ReadableWritablePair<Uint8Array, Uint8Array>)
+          : stream;
+        entry.resolveResponse(new Response(finalStream, { status, statusText, headers: resHeaders }));
       }
       return;
     }
