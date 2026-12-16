@@ -35,6 +35,7 @@ const HOP_BY_HOP_REQ_HEADERS = new Set([
   'x-forwarded-host',
   'x-forwarded-proto',
   'x-tunnel-host',
+  'x-tunnel-wildcard-sub',
   'accept-encoding',
   'sec-websocket-key',
   'sec-websocket-version',
@@ -88,8 +89,10 @@ interface PendingRequest {
   id: string;
   method: string;
   path: string;
+  slug: string;
   publicOrigin: string;
   localTarget: string;
+  wildcardSuffix?: string | null;
   ip: string;
   userAgent: string;
   reqHeaders: Record<string, string>;
@@ -180,29 +183,59 @@ function extractCookieValue(cookieHeader: string, targetName: string): string | 
   return null;
 }
 
-function sanitizeSetCookie(value: string, rootDomain: string): string {
-  // 禁止被穿透的内网应用向根域名 (.b1uegrey.xyz) 种 Cookie，防止污染主站或 SSO
-  return value.replace(/;\s*domain\s*=\s*[^;]+/gi, (match) => {
-    const domainVal = match.split('=')[1]?.trim().toLowerCase() || '';
-    if (domainVal === rootDomain || domainVal === `.${rootDomain}` || domainVal.endsWith(`.${rootDomain}`)) {
-      return '';
-    }
-    return match;
-  });
+function sanitizeSetCookie(value: string): string {
+  // 统一剥离源站下发的所有 Domain=... 属性：
+  // 1) 防止被穿透应用向主站根域 (.b1uegrey.xyz) 写 Cookie 污染 SSO
+  // 2) 当反代机器 B 的内网域名 (如 gitlab.ap.immotors.com) 时，防止浏览器因域名不匹配拒收 Cookie 导致登录态丢失
+  return value.replace(/;\s*domain\s*=\s*[^;]+/gi, '');
 }
 
-function rewriteLocationHeader(location: string, localTarget: string, publicOrigin: string): string {
+function parseWildcardTemplate(target: string): { protocol: string; suffix: string; port: string; basePath: string } | null {
+  const m = target.trim().match(/^(https?:)\/\/\*(\.[a-z0-9][a-z0-9.-]*[a-z0-9])(:\d{1,5})?(\/.*)?$/i);
+  if (!m) return null;
+  return {
+    protocol: m[1].toLowerCase(),
+    suffix: m[2].toLowerCase(), // e.g. ".ap.immotors.com"
+    port: m[3] || '',
+    basePath: m[4] || '',
+  };
+}
+
+function rewriteLocationHeader(
+  location: string,
+  resolvedTarget: string,
+  publicOrigin: string,
+  opts?: { slug?: string; wildcardSuffix?: string | null; rootDomain?: string; tunnelPrefix?: string }
+): string {
   try {
-    if (!location) return location;
-    const localObj = new URL(localTarget);
-    const localOrigins = new Set([
-      localObj.origin,
-      `${localObj.protocol}//localhost${localObj.port ? `:${localObj.port}` : ''}`,
-      `${localObj.protocol}//127.0.0.1${localObj.port ? `:${localObj.port}` : ''}`,
-    ]);
-    for (const orig of localOrigins) {
-      if (location === orig || location.startsWith(`${orig}/`) || location.startsWith(`${orig}?`)) {
-        return publicOrigin + location.slice(orig.length);
+    if (!location || !/^https?:\/\//i.test(location)) return location;
+    const locUrl = new URL(location);
+    const targetUrl = new URL(resolvedTarget);
+    const pubUrl = new URL(publicOrigin);
+
+    // 1. 同目标主机名跨 http/https 重定向 (含 localhost / 127.0.0.1 兼容)
+    const locHost = locUrl.hostname.toLowerCase();
+    const targetHost = targetUrl.hostname.toLowerCase();
+    const samePort = (locUrl.port || '') === (targetUrl.port || '') || !locUrl.port;
+    const isSameSingleTarget =
+      (locHost === targetHost && samePort) ||
+      ((targetHost === '127.0.0.1' || targetHost === 'localhost') &&
+        (locHost === '127.0.0.1' || locHost === 'localhost') &&
+        (locUrl.port || '') === (targetUrl.port || ''));
+
+    if (isSameSingleTarget) {
+      return `${publicOrigin}${locUrl.pathname}${locUrl.search}${locUrl.hash}`;
+    }
+
+    // 2. 通配域名跨子域重定向 (例如 gitlab.ap.immotors.com -> 302 https://sso.ap.immotors.com/login -> https://t-im--sso.b1uegrey.xyz/login)
+    if (opts?.wildcardSuffix && opts.slug && locHost.endsWith(opts.wildcardSuffix)) {
+      const otherSub = locHost.slice(0, -opts.wildcardSuffix.length);
+      if (otherSub && /^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$/.test(otherSub)) {
+        const encodedSub = otherSub.replace(/\./g, '--');
+        const prefix = opts.tunnelPrefix || 't-';
+        const rootDomain = opts.rootDomain || 'b1uegrey.xyz';
+        const portPart = pubUrl.port ? `:${pubUrl.port}` : '';
+        return `${pubUrl.protocol}//${prefix}${opts.slug}--${encodedSub}.${rootDomain}${portPart}${locUrl.pathname}${locUrl.search}${locUrl.hash}`;
       }
     }
   } catch {}
@@ -547,6 +580,28 @@ export class TunnelHub extends DurableObject<Env> {
       connectedAt: Date.now(),
     };
 
+    // 通配目标校验 (例如 https://*.ap.immotors.com <-> https://t-im--gitlab.b1uegrey.xyz)
+    const wildcardTemplate = parseWildcardTemplate(attachment.localTarget);
+    const wildcardSub = (request.headers.get('x-tunnel-wildcard-sub') || '').trim().toLowerCase();
+    const isValidWildcardSub =
+      Boolean(wildcardSub) &&
+      /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(wildcardSub);
+
+    if (wildcardTemplate && !isValidWildcardSub) {
+      return new Response('404 Not Found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    }
+    if (!wildcardTemplate && wildcardSub) {
+      return new Response('404 Not Found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    }
+
+    const resolvedTarget = wildcardTemplate
+      ? `${wildcardTemplate.protocol}//${wildcardSub}${wildcardTemplate.suffix}${wildcardTemplate.port}${wildcardTemplate.basePath}`
+      : attachment.localTarget;
+    let resolvedTargetOrigin = '';
+    try {
+      resolvedTargetOrigin = new URL(resolvedTarget).origin;
+    } catch {}
+
     const accessMode = config?.accessMode || 'public';
     const jwtSecret = this.env.JWT_SECRET || DEFAULT_JWT_SECRET;
 
@@ -657,6 +712,26 @@ export class TunnelHub extends DurableObject<Env> {
         }
         return;
       }
+      // 自动改写 Origin 与 Referer 为目标内网站点源，避免机器 B 的 CSRF / CORS 校验拒绝
+      if (resolvedTargetOrigin && (lower === 'origin' || lower === 'referer')) {
+        try {
+          const hUrl = new URL(value);
+          const hHost = hUrl.hostname.toLowerCase();
+          if (
+            hUrl.host.toLowerCase() === rawHostWithPort ||
+            hHost === rawHost ||
+            (isLocalDev && hHost === url.hostname.toLowerCase())
+          ) {
+            const rewritten =
+              lower === 'origin'
+                ? resolvedTargetOrigin
+                : `${resolvedTargetOrigin}${hUrl.pathname}${hUrl.search}${hUrl.hash}`;
+            forwardHeaders.push([key, rewritten]);
+            reqHeadersObj[key] = rewritten;
+            return;
+          }
+        } catch {}
+      }
       forwardHeaders.push([key, value]);
       reqHeadersObj[key] = value;
     });
@@ -667,6 +742,7 @@ export class TunnelHub extends DurableObject<Env> {
     // 故意不透传 Accept-Encoding，让内网源站优先返回明文，统一交由 Cloudflare 边缘按访客能力压缩
 
     const pathWithQuery = url.pathname + url.search;
+    const displayLogPath = wildcardSub ? `[${wildcardSub}] ${pathWithQuery}` : pathWithQuery;
 
     // ---------------------------------------------------------
     // 3b. WebSocket 全双工透传分支 (Vite HMR / 实时聊天 / STT 等)
@@ -677,6 +753,8 @@ export class TunnelHub extends DurableObject<Env> {
         agent,
         slug,
         pathWithQuery,
+        displayLogPath,
+        wildcardSub: wildcardSub || undefined,
         forwardHeaders,
         reqHeadersObj,
         clientIp,
@@ -736,9 +814,11 @@ export class TunnelHub extends DurableObject<Env> {
     const pendingEntry: PendingRequest = {
       id: reqId,
       method,
-      path: pathWithQuery,
+      path: displayLogPath,
+      slug,
       publicOrigin,
-      localTarget: attachment.localTarget,
+      localTarget: resolvedTarget,
+      wildcardSuffix: wildcardTemplate?.suffix || null,
       ip: clientIp,
       userAgent,
       reqHeaders: reqHeadersObj,
@@ -763,6 +843,7 @@ export class TunnelHub extends DurableObject<Env> {
           id: reqId,
           method,
           path: pathWithQuery,
+          ...(wildcardSub ? { sub: wildcardSub } : {}),
           headers: forwardHeaders,
           hasBody,
         })
@@ -819,12 +900,14 @@ export class TunnelHub extends DurableObject<Env> {
     agent: WebSocket;
     slug: string;
     pathWithQuery: string;
+    displayLogPath: string;
+    wildcardSub?: string;
     forwardHeaders: [string, string][];
     reqHeadersObj: Record<string, string>;
     clientIp: string;
     userAgent: string;
   }): Promise<Response> {
-    const { request, agent, slug, pathWithQuery, forwardHeaders, reqHeadersObj, clientIp, userAgent } = params;
+    const { request, agent, slug, pathWithQuery, displayLogPath, wildcardSub, forwardHeaders, reqHeadersObj, clientIp, userAgent } = params;
     const wsId = generateReqId();
     const rawProtocols = request.headers.get('Sec-WebSocket-Protocol') || '';
     const protocols = rawProtocols
@@ -870,7 +953,7 @@ export class TunnelHub extends DurableObject<Env> {
     this.pendingWsOpens.set(wsId, {
       id: wsId,
       slug,
-      path: pathWithQuery,
+      path: displayLogPath,
       ip: clientIp,
       userAgent,
       reqHeaders: reqHeadersObj,
@@ -885,6 +968,7 @@ export class TunnelHub extends DurableObject<Env> {
           t: 'ws_open',
           id: wsId,
           path: pathWithQuery,
+          ...(wildcardSub ? { sub: wildcardSub } : {}),
           headers: forwardHeaders,
           protocols,
         })
@@ -1150,9 +1234,14 @@ export class TunnelHub extends DurableObject<Env> {
 
         let finalVal = String(rawVal ?? '');
         if (lower === 'set-cookie') {
-          finalVal = sanitizeSetCookie(finalVal, rootDomain);
+          finalVal = sanitizeSetCookie(finalVal);
         } else if (lower === 'location') {
-          finalVal = rewriteLocationHeader(finalVal, entry.localTarget, entry.publicOrigin);
+          finalVal = rewriteLocationHeader(finalVal, entry.localTarget, entry.publicOrigin, {
+            slug: entry.slug,
+            wildcardSuffix: entry.wildcardSuffix,
+            rootDomain,
+            tunnelPrefix: this.env.TUNNEL_PREFIX || 't-',
+          });
         } else if (lower === 'content-type') {
           entry.contentType = finalVal;
         }

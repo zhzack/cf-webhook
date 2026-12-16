@@ -42,13 +42,20 @@ export function normalizeSlug(raw: string): string {
 export function validateSlug(slug: string): { valid: boolean; error?: string } {
   if (!slug) return { valid: false, error: '隧道标识不能为空' };
   if (slug.length > 30) return { valid: false, error: '隧道标识长度不能超过 30 个字符' };
+  if (slug.includes('--')) {
+    return { valid: false, error: '隧道标识不能包含双连字符 (--) ，该符号保留用于通配域名分隔' };
+  }
   if (!SLUG_REGEX.test(slug)) {
-    return { valid: false, error: '隧道标识仅支持小写字母、数字和连字符 (-)，且不能以连字符开头或结尾' };
+    return { valid: false, error: '隧道标识仅支持小写字母、数字和单连字符 (-)，且不能以连字符开头或结尾' };
   }
   if (RESERVED_SLUGS.has(slug)) {
     return { valid: false, error: `"${slug}" 为系统保留名称，请换一个标识` };
   }
   return { valid: true };
+}
+
+function isWildcardTarget(target: string): boolean {
+  return /^https?:\/\/\*\./i.test(target.trim());
 }
 
 function generateRandomSlug(): string {
@@ -112,9 +119,10 @@ exposeRouter.get('/expose/connect', requireAuth, async (c) => {
 
   const now = Date.now();
   const validModes = new Set(['public', 'password', 'sso']);
+  const defaultMode = isWildcardTarget(localTarget) ? 'sso' : 'public';
   const finalMode = (modeParam && validModes.has(modeParam)
     ? modeParam
-    : existing?.access_mode || 'public') as 'public' | 'password' | 'sso';
+    : existing?.access_mode || defaultMode) as 'public' | 'password' | 'sso';
   const finalPassword =
     passwordParam !== undefined ? passwordParam : (existing?.access_password ?? null);
   const finalName = nameParam?.trim() || existing?.name || slug;
@@ -258,16 +266,17 @@ exposeRouter.post('/tunnels', requireAuth, async (c) => {
     return c.json({ error: `隧道 "${slug}" 已存在，可直接编辑或使用 CLI 连接` }, 409);
   }
 
+  const localTarget = (body.local_target || 'http://127.0.0.1:3000').trim();
+  const defaultMode = isWildcardTarget(localTarget) ? 'sso' : 'public';
   const accessMode = body.access_mode && ['public', 'password', 'sso'].includes(body.access_mode)
     ? body.access_mode
-    : 'public';
+    : defaultMode;
   const accessPassword = body.access_password?.trim() || null;
   if (accessMode === 'password' && !accessPassword) {
     return c.json({ error: '口令保护模式必须设置访问密码' }, 400);
   }
 
   const now = Date.now();
-  const localTarget = (body.local_target || 'http://127.0.0.1:3000').trim();
   const name = (body.name || slug).trim();
 
   await c.env.DB.prepare(

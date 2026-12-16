@@ -78,10 +78,12 @@ ${ANSI.bold}用法:${ANSI.reset}
   node cli.mjs -b <binId> -t <targetUrl> [选项]    启动入站 Webhook 实时转发
 
 ${ANSI.bold}内网穿透 (expose) 选项:${ANSI.reset}
-  <port|url>               本地端口或地址 (例如: 3000, 127.0.0.1:8080, http://192.168.1.10:8000)
-  -n, --name <slug>        自定义公网子域标识 (例如: demo → https://t-demo.b1uegrey.xyz)
-  --mode <mode>            访问权限: public (默认公开) | password (口令保护) | sso (仅自己登录访问)
+  <port|url>               本地端口、内网网站或通配域名 (例如: 3000, http://192.168.1.10:8080, https://*.ap.immotors.com)
+  -n, --name <slug>        自定义公网子域标识 (例如: demo → https://t-demo.b1uegrey.xyz; 通配时为 https://t-im--<子域>.b1uegrey.xyz)
+  --mode <mode>            访问权限: public (单站点默认) | password (口令保护) | sso (仅自己登录访问，通配域名默认)
   --password <pwd>         当 --mode password 时的访问密码
+  --allow <list>           通配模式下的子域白名单，逗号分隔 (例如: --allow gitlab,wiki,jira)
+  --connect <host:port>    可选：强制将 TCP 连接指向指定 IP/端口同时保留原始 Host 头 (类似 curl --resolve)
   -k, --token <token>      EdgeNet SSO 访问令牌 (必填，可在控制台一键复制)
   -s, --server <url>       EdgeNet 服务端地址 (默认: https://net.b1uegrey.xyz)
 
@@ -149,25 +151,39 @@ function sendBinaryChunks(ws, frameType, reqId, chunkBuf) {
   }
 }
 
+function parseWildcardTemplate(target) {
+  const m = String(target || '')
+    .trim()
+    .match(/^(https?:)\/\/\*(\.[a-z0-9][a-z0-9.-]*[a-z0-9])(:\d{1,5})?(\/.*)?$/i);
+  if (!m) return null;
+  return {
+    protocol: m[1].toLowerCase(),
+    suffix: m[2].toLowerCase(),
+    port: m[3] || '',
+    basePath: m[4] || '',
+  };
+}
+
 function normalizeExposeTarget(raw) {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return 'http://127.0.0.1:3000';
   if (/^\d+$/.test(trimmed)) return `http://127.0.0.1:${trimmed}`;
+  if (/^\*\./.test(trimmed)) return `https://${trimmed.replace(/\/+$/, '')}`;
   if (/^https?:\/\//i.test(trimmed)) return trimmed.replace(/\/+$/, '');
   return `http://${trimmed.replace(/\/+$/, '')}`;
 }
 
-function computePublicDisplayUrl(server, slug) {
+function computePublicDisplayUrl(server, slug, isWildcard = false) {
   try {
     const u = new URL(server);
     if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') {
-      return `${u.origin}/_t/${slug}`;
+      return isWildcard ? `${u.origin}/_t/${slug}--<子域>` : `${u.origin}/_t/${slug}`;
     }
     const parts = u.hostname.split('.');
     const rootDomain = parts.length >= 2 ? parts.slice(-2).join('.') : u.hostname;
-    return `https://t-${slug}.${rootDomain}`;
+    return isWildcard ? `https://t-${slug}--<子域>.${rootDomain}` : `https://t-${slug}.${rootDomain}`;
   } catch {
-    return `https://t-${slug}.b1uegrey.xyz`;
+    return isWildcard ? `https://t-${slug}--<子域>.b1uegrey.xyz` : `https://t-${slug}.b1uegrey.xyz`;
   }
 }
 
@@ -189,12 +205,15 @@ async function startExposeTunnel() {
   }
 
   const localTarget = normalizeExposeTarget(rawTarget);
-  let targetUrlObj;
-  try {
-    targetUrlObj = new URL(localTarget);
-  } catch {
-    console.error(`${ANSI.red}❌ 无效的本地目标地址: ${rawTarget}${ANSI.reset}`);
-    process.exit(1);
+  const wildcardTpl = parseWildcardTemplate(localTarget);
+  let targetUrlObj = null;
+  if (!wildcardTpl) {
+    try {
+      targetUrlObj = new URL(localTarget);
+    } catch {
+      console.error(`${ANSI.red}❌ 无效的本地目标地址: ${rawTarget}${ANSI.reset}`);
+      process.exit(1);
+    }
   }
 
   const rawName = getArg('n', 'name', getArg('', 'slug', ''));
@@ -202,15 +221,33 @@ async function startExposeTunnel() {
     ? rawName.trim().toLowerCase().replace(/^t-/, '')
     : crypto.randomBytes(3).toString('hex');
 
-  const mode = getArg('', 'mode', '');
+  const rawAllow = getArg('', 'allow', '');
+  const allowSet = rawAllow
+    ? new Set(
+        rawAllow
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean)
+      )
+    : null;
+
+  const connectOverrideRaw = getArg('', 'connect', '');
+  let connectOverride = null;
+  if (connectOverrideRaw) {
+    const [ch, cp] = connectOverrideRaw.split(':');
+    connectOverride = { hostname: ch, port: cp ? parseInt(cp, 10) : undefined };
+  }
+
+  const explicitMode = getArg('', 'mode', '');
+  const mode = explicitMode || (wildcardTpl ? 'sso' : '');
   const password = getArg('', 'password', '');
-  const publicUrl = computePublicDisplayUrl(serverUrl, slug);
+  const publicUrl = computePublicDisplayUrl(serverUrl, slug, Boolean(wildcardTpl));
 
   const modeLabel =
     mode === 'password'
       ? `${ANSI.yellow}口令保护 (Password)${ANSI.reset}`
       : mode === 'sso'
-        ? `${ANSI.magenta}仅限本人 SSO 访问${ANSI.reset}`
+        ? `${ANSI.magenta}仅限本人 SSO 访问${wildcardTpl && !explicitMode ? ' (通配默认安全保护)' : ''}${ANSI.reset}`
         : `${ANSI.green}公开展示 (Public / 跟随控制台配置)${ANSI.reset}`;
 
   console.log(`
@@ -218,11 +255,26 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
 │               🌐 EdgeNet · 内网 Web 服务公网穿透               │
 └────────────────────────────────────────────────────────────────┘${ANSI.reset}
   ${ANSI.dim}• 公网访问:${ANSI.reset}  ${ANSI.bold}${ANSI.green}${publicUrl}${ANSI.reset}
-  ${ANSI.dim}• 内网目标:${ANSI.reset}  ${ANSI.bold}${ANSI.cyan}${localTarget}${ANSI.reset}
+  ${ANSI.dim}• 内网目标:${ANSI.reset}  ${ANSI.bold}${ANSI.cyan}${localTarget}${ANSI.reset}${wildcardTpl ? ANSI.dim + ' (通配动态映射)' + ANSI.reset : ''}${allowSet ? `\n  ${ANSI.dim}• 子域白名单:${ANSI.reset} ${ANSI.yellow}${Array.from(allowSet).join(', ')}${ANSI.reset}` : ''}
   ${ANSI.dim}• 访问模式:${ANSI.reset}  ${modeLabel}
   ${ANSI.dim}• 控制面板:${ANSI.reset}  ${ANSI.dim}${serverUrl}${ANSI.reset}
   ${ANSI.dim}• 认证凭证:${ANSI.reset}  ${token ? ANSI.green + '已配置 (SSO Token)' : ANSI.red + '未配置 (请通过 -k 提供 Token)'}${ANSI.reset}
 `);
+
+  function resolveUpstreamUrl(sub) {
+    if (!wildcardTpl) {
+      return { urlObj: targetUrlObj, subLabel: '' };
+    }
+    const cleanSub = String(sub || '').trim().toLowerCase();
+    if (!cleanSub || !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(cleanSub)) {
+      return { error: 'Invalid or missing wildcard subdomain' };
+    }
+    if (allowSet && !allowSet.has(cleanSub)) {
+      return { error: `Subdomain "${cleanSub}" is not in --allow allowlist` };
+    }
+    const resolvedStr = `${wildcardTpl.protocol}//${cleanSub}${wildcardTpl.suffix}${wildcardTpl.port}${wildcardTpl.basePath}`;
+    return { urlObj: new URL(resolvedStr), subLabel: cleanSub };
+  }
 
   if (!token) {
     console.error(`${ANSI.yellow}⚠️ 未提供 -k <token>，线上环境连接将被拒绝 (HTTP 401)。${ANSI.reset}`);
@@ -259,10 +311,21 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
     const wsId = msg.id;
     const reqPath = msg.path || '/';
     const startedAt = Date.now();
-    const basePath = targetUrlObj.pathname === '/' ? '' : targetUrlObj.pathname.replace(/\/+$/, '');
+    const resolved = resolveUpstreamUrl(msg.sub);
+    if (resolved.error || !resolved.urlObj) {
+      if (agentWs.readyState === WebSocket.OPEN) {
+        agentWs.send(JSON.stringify({ t: 'ws_open_err', id: wsId, message: resolved.error || 'Invalid target' }));
+      }
+      return;
+    }
+    const activeTarget = resolved.urlObj;
+    const basePath = activeTarget.pathname === '/' ? '' : activeTarget.pathname.replace(/\/+$/, '');
     const finalPath = `${basePath}${reqPath.startsWith('/') ? reqPath : '/' + reqPath}`;
-    const wsProto = targetUrlObj.protocol === 'https:' ? 'wss:' : 'ws:';
-    const upstreamUrl = `${wsProto}//${targetUrlObj.host}${finalPath}`;
+    const wsProto = activeTarget.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsConnectHost = connectOverride
+      ? `${connectOverride.hostname}${connectOverride.port ? ':' + connectOverride.port : ''}`
+      : activeTarget.host;
+    const upstreamUrl = `${wsProto}//${wsConnectHost}${finalPath}`;
 
     const protocols = Array.isArray(msg.protocols) ? msg.protocols.filter(Boolean) : [];
     const customHeaders = {};
@@ -274,8 +337,9 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
         customHeaders[k] = v;
       }
     }
+    customHeaders['Host'] = activeTarget.host;
     // 将 Origin 改写为本地目标源，避免 Vite HMR / Django / Rails 等本地服务拒绝跨源 WebSocket
-    customHeaders['Origin'] = targetUrlObj.origin;
+    customHeaders['Origin'] = activeTarget.origin;
 
     let localWs;
     try {
@@ -374,8 +438,18 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
     const reqPath = msg.path || '/';
     const startedAt = Date.now();
 
+    const resolved = resolveUpstreamUrl(msg.sub);
+    if (resolved.error || !resolved.urlObj) {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ t: 'res_err', id: reqId, message: resolved.error || 'Invalid target' }));
+      }
+      return;
+    }
+    const activeTarget = resolved.urlObj;
+    const logPathDisplay = resolved.subLabel ? `[${resolved.subLabel}] ${reqPath}` : reqPath;
+
     // 拼接路径：若 localTarget 带基础路径（非 /），自动前置
-    const basePath = targetUrlObj.pathname === '/' ? '' : targetUrlObj.pathname.replace(/\/+$/, '');
+    const basePath = activeTarget.pathname === '/' ? '' : activeTarget.pathname.replace(/\/+$/, '');
     const finalPath = `${basePath}${reqPath.startsWith('/') ? reqPath : '/' + reqPath}`;
 
     const outHeaders = {};
@@ -391,18 +465,18 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
         }
       }
     }
-    // 将 Host 设为内网服务自身主机名，完美兼容 Vite / Next.js / Webpack DevServer 的 Host 校验
-    outHeaders['Host'] = targetUrlObj.host;
+    // 将 Host 设为目标服务自身主机名，完美兼容 Vite / Nginx 虚拟主机 / 内网域名站点
+    outHeaders['Host'] = activeTarget.host;
 
-    const isHttpsTarget = targetUrlObj.protocol === 'https:';
+    const isHttpsTarget = activeTarget.protocol === 'https:';
     const transport = isHttpsTarget ? https : http;
     const reqOptions = {
-      hostname: targetUrlObj.hostname,
-      port: targetUrlObj.port || (isHttpsTarget ? 443 : 80),
+      hostname: connectOverride?.hostname || activeTarget.hostname,
+      port: connectOverride?.port || activeTarget.port || (isHttpsTarget ? 443 : 80),
       path: finalPath,
       method,
       headers: outHeaders,
-      ...(isHttpsTarget ? { rejectUnauthorized: false } : {}),
+      ...(isHttpsTarget ? { rejectUnauthorized: false, servername: activeTarget.hostname } : {}),
     };
 
     const localReq = transport.request(reqOptions, (localRes) => {
@@ -467,7 +541,7 @@ ${ANSI.cyan}${ANSI.bold}┌─────────────────�
             `${ANSI.bold}${ANSI.blue}${method.padEnd(6)}${ANSI.reset} ` +
             `${statusColor}${status}${ANSI.reset} ` +
             `${ANSI.dim}(${String(duration).padStart(4)}ms · ${formatBytes(resBytes).padStart(7)})${ANSI.reset} ` +
-            `${reqPath}`
+            `${logPathDisplay}`
         );
       });
 

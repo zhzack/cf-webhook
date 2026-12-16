@@ -114,8 +114,9 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
     mode: 'public' | 'password' | 'sso',
     pwd?: string
   ) => {
-    const cleanSlug = slug.trim().toLowerCase().replace(/^t-/, '') || 'demo';
-    const cleanTarget = target.trim() || '3000';
+    const cleanSlug = slug.trim().toLowerCase().replace(/^t-/, '').replace(/--+/g, '-') || 'demo';
+    const rawTarget = target.trim() || '3000';
+    const cleanTarget = rawTarget.includes('*') ? `'${rawTarget}'` : rawTarget;
     const modeFlag = mode !== 'public' ? ` --mode ${mode}` : '';
     const pwdFlag = mode === 'password' && pwd ? ` --password ${pwd}` : '';
     const tokenFlag = token ? ` -k ${token}` : ' -k <YOUR_TOKEN>';
@@ -289,9 +290,15 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
     } catch {}
   };
 
+  const isQuickWildcard = /^(https?:\/\/)?\*\./i.test(quickPort.trim());
+  const cleanQuickSlug = quickSlug.trim().toLowerCase().replace(/^t-/, '').replace(/--+/g, '-') || 'demo';
   const quickPreviewUrl = isLocal
-    ? `${window.location.origin}/_t/${quickSlug.trim().toLowerCase().replace(/^t-/, '') || 'demo'}`
-    : `https://${meta.tunnelPrefix}${quickSlug.trim().toLowerCase().replace(/^t-/, '') || 'demo'}.${meta.rootDomain}`;
+    ? isQuickWildcard
+      ? `${window.location.origin}/_t/${cleanQuickSlug}--<子域>`
+      : `${window.location.origin}/_t/${cleanQuickSlug}`
+    : isQuickWildcard
+      ? `https://${meta.tunnelPrefix}${cleanQuickSlug}--<子域>.${meta.rootDomain}`
+      : `https://${meta.tunnelPrefix}${cleanQuickSlug}.${meta.rootDomain}`;
 
   const quickOneLineCmd = buildCliCommand(quickPort, quickSlug, quickMode, quickPassword);
   const onlineCount = tunnels.filter((t) => t.status === 'online').length;
@@ -373,12 +380,18 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
 
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">内网端口或目标地址</label>
+                <label className="block text-[11px] text-slate-400 mb-1">内网端口、网址或通配域名</label>
                 <input
                   type="text"
                   value={quickPort}
-                  onChange={(e) => setQuickPort(e.target.value)}
-                  placeholder="3000 或 http://192.168.1.5:8080"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setQuickPort(val);
+                    if (/^(https?:\/\/)?\*\./i.test(val.trim()) && quickMode === 'public') {
+                      setQuickMode('sso');
+                    }
+                  }}
+                  placeholder="3000 / http://192.168.1.5:8080 / https://*.corp.com"
                   className="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-100 outline-none"
                 />
               </div>
@@ -457,9 +470,16 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
 
             {/* 预览公网地址 */}
             <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-950/90 border border-slate-800/80 text-[11px]">
-              <span className="text-slate-500">公网地址:</span>
+              <span className="text-slate-500">{isQuickWildcard ? '通配公网地址:' : '公网地址:'}</span>
               <span className="font-mono text-emerald-400 truncate ml-2">{quickPreviewUrl}</span>
             </div>
+            {isQuickWildcard && (
+              <div className="px-2.5 py-1.5 rounded-lg bg-indigo-950/40 border border-indigo-500/30 text-[11px] text-indigo-200 leading-relaxed">
+                已识别为<strong className="text-indigo-300">通配域名穿透</strong>（自动切换为仅限 SSO 访问）：访问{' '}
+                <code className="text-emerald-300">t-{cleanQuickSlug}--gitlab.{meta.rootDomain}</code> 将自动反代至{' '}
+                <code className="text-cyan-300">{quickPort.trim().replace('*', 'gitlab')}</code>（多级子域用 <code className="text-amber-300">--</code> 代替点号）。
+              </div>
+            )}
 
             {/* 一行运行命令 */}
             <div className="space-y-1.5">

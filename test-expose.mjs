@@ -66,6 +66,15 @@ function startMockIntranetServer() {
         return;
       }
 
+      if (req.url === '/cross-redirect') {
+        res.writeHead(302, {
+          Location: 'https://sso.ap.immotors.com/oauth/authorize?next=/home',
+          'Set-Cookie': 'corp_sid=abc; Domain=.ap.immotors.com; Path=/; HttpOnly',
+        });
+        res.end();
+        return;
+      }
+
       if (req.url === '/no-content') {
         res.writeHead(204);
         res.end();
@@ -510,7 +519,122 @@ async function run() {
     });
     assert(delRes.status === 200, 'DELETE /api/tunnels/:slug cleaned up test tunnel');
 
-    console.log('\n🎉 ALL EDGENET HTTP + WEBSOCKET TUNNEL E2E TESTS PASSED!');
+    // Step 16: Wildcard Domain Reverse Tunnel (*.ap.immotors.com -> t-im--<subhost>.b1uegrey.xyz)
+    console.log('\n🌐 Testing Wildcard Domain Tunnel (http://*.ap.immotors.com)...');
+    const WILD_SLUG = 'imwild';
+    await fetch(`${WORKER_ORIGIN}/api/tunnels/${WILD_SLUG}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => {});
+
+    const wildCli = spawn(
+      process.execPath,
+      [
+        'scripts/forward.mjs',
+        'expose',
+        'http://*.ap.immotors.com',
+        '-n',
+        WILD_SLUG,
+        '--connect',
+        `127.0.0.1:${mockPort}`,
+        '-k',
+        token,
+        '-s',
+        WORKER_ORIGIN,
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+
+    try {
+      await new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error('Wildcard CLI connect timeout')), 10000);
+        wildCli.stdout.on('data', (chunk) => {
+          if (chunk.toString().includes('隧道已就绪')) {
+            clearTimeout(t);
+            resolve();
+          }
+        });
+        wildCli.on('exit', (code) => {
+          clearTimeout(t);
+          reject(new Error(`Wildcard CLI exited prematurely: ${code}`));
+        });
+      });
+      assert(true, 'Wildcard CLI connected (auto-defaulted to SSO mode)');
+
+      // Unauthenticated request to wildcard tunnel must be blocked (401 because default is SSO!)
+      const unauthWild = await rawRequest({
+        host: `t-${WILD_SLUG}--gitlab.b1uegrey.xyz`,
+        path: '/api/echo',
+        headers: { Accept: 'application/json' },
+      });
+      assert(unauthWild.status === 401, 'Wildcard tunnel defaulted to SSO protection (401 without token)');
+
+      // Bare slug without --<subhost> returns 404
+      const bareWild = await rawRequest({
+        host: `t-${WILD_SLUG}.b1uegrey.xyz`,
+        path: '/api/echo',
+        headers: { Cookie: `auth_token=${token}` },
+      });
+      assert(bareWild.status === 404, 'Bare wildcard slug without --<subhost> rejected with 404');
+
+      // Authorized wildcard request: Host, Origin, Referer rewritten to gitlab-office.ap.immotors.com
+      const wildEcho = await rawRequest({
+        host: `t-${WILD_SLUG}--gitlab-office.b1uegrey.xyz`,
+        path: '/api/echo',
+        headers: {
+          Cookie: `auth_token=${token}; corp_app=1`,
+          Origin: `http://t-${WILD_SLUG}--gitlab-office.b1uegrey.xyz`,
+          Referer: `http://t-${WILD_SLUG}--gitlab-office.b1uegrey.xyz/login`,
+        },
+      });
+      const wildEchoJson = JSON.parse(wildEcho.body.toString('utf8'));
+      assert(
+        wildEcho.status === 200 && wildEchoJson.headers.host === 'gitlab-office.ap.immotors.com',
+        `Wildcard Host mapped cleanly (${wildEchoJson.headers.host})`
+      );
+      assert(
+        wildEchoJson.headers.origin === 'http://gitlab-office.ap.immotors.com' &&
+          wildEchoJson.headers.referer === 'http://gitlab-office.ap.immotors.com/login',
+        `Origin & Referer rewritten to upstream internal origin (origin=${wildEchoJson.headers.origin}, referer=${wildEchoJson.headers.referer})`
+      );
+
+      // Multi-level subdomain: -- becomes dot (a--b -> a.b.ap.immotors.com)
+      const multiEcho = await rawRequest({
+        host: `t-${WILD_SLUG}--a--b.b1uegrey.xyz`,
+        path: '/api/echo',
+        headers: { Cookie: `auth_token=${token}` },
+      });
+      const multiEchoJson = JSON.parse(multiEcho.body.toString('utf8'));
+      assert(
+        multiEcho.status === 200 && multiEchoJson.headers.host === 'a.b.ap.immotors.com',
+        `Multi-level wildcard mapped cleanly (${multiEchoJson.headers.host})`
+      );
+
+      // Cross-subdomain 302 Location rewrite + Domain=.ap.immotors.com Set-Cookie stripping
+      const crossRes = await rawRequest({
+        host: `t-${WILD_SLUG}--gitlab.b1uegrey.xyz`,
+        path: '/cross-redirect',
+        headers: { Cookie: `auth_token=${token}` },
+      });
+      const crossCookie = String(crossRes.headers['set-cookie'] || '');
+      assert(
+        crossRes.status === 302 &&
+          crossRes.headers.location === `http://t-${WILD_SLUG}--sso.b1uegrey.xyz/oauth/authorize?next=/home`,
+        `Cross-subdomain 302 Location rewritten (${crossRes.headers.location})`
+      );
+      assert(
+        crossCookie.includes('corp_sid=abc') && !crossCookie.toLowerCase().includes('domain='),
+        'External internal-domain Set-Cookie Domain stripped so browser preserves login session'
+      );
+    } finally {
+      wildCli.kill('SIGINT');
+      await fetch(`${WORKER_ORIGIN}/api/tunnels/${WILD_SLUG}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
+
+    console.log('\n🎉 ALL EDGENET HTTP + WEBSOCKET + WILDCARD TUNNEL E2E TESTS PASSED!');
   } finally {
     if (cliProc && !cliProc.killed) {
       cliProc.kill('SIGINT');

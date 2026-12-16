@@ -1095,7 +1095,36 @@ app.get('*', async (c) => {
 //    - net.b1uegrey.xyz / localhost / 127.0.0.1 / *.workers.dev -> EdgeNet 控制台与 API
 //    - 其他未命中子域 (如 blog.b1uegrey.xyz 等) -> 透明回源透传，绝不干扰主站
 // ----------------------------------------------------
-function extractTunnelSlugFromHost(hostname: string, rootDomain: string, prefix: string): string | null {
+// 支持单站点 t-<slug>.b1uegrey.xyz 以及通配反代 t-<slug>--<subhost>.b1uegrey.xyz
+// 多级内网子域用 -- 映射点号，例如 t-im--a--b.b1uegrey.xyz -> a.b.ap.immotors.com
+function parseTunnelLabel(raw: string): { slug: string; wildcardSub: string | null } | null {
+  const clean = raw.toLowerCase();
+  if (!clean) return null;
+
+  const sepIdx = clean.indexOf('--');
+  if (sepIdx === -1) {
+    if (!/^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$/.test(clean)) return null;
+    return { slug: clean, wildcardSub: null };
+  }
+
+  const slug = clean.slice(0, sepIdx);
+  const rawSub = clean.slice(sepIdx + 2);
+  if (!/^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$/.test(slug) || slug.includes('--')) return null;
+  if (!rawSub) return null;
+
+  // 将内部的双连字符 -- 还原为点号 . (保留单连字符，如 gitlab-ap-office)
+  const wildcardSub = rawSub.replace(/--/g, '.');
+  if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(wildcardSub)) {
+    return null;
+  }
+  return { slug, wildcardSub };
+}
+
+function extractTunnelRouteFromHost(
+  hostname: string,
+  rootDomain: string,
+  prefix: string
+): { slug: string; wildcardSub: string | null } | null {
   const host = hostname.toLowerCase();
   const suffixRoot = `.${rootDomain.toLowerCase()}`;
   let sub = '';
@@ -1108,16 +1137,12 @@ function extractTunnelSlugFromHost(hostname: string, rootDomain: string, prefix:
     return null;
   }
 
-  // 仅匹配一级子域且以 t- 开头 (例如 t-demo)
+  // 仅匹配一级子域且以 t- 开头 (例如 t-demo 或 t-im--gitlab)
   if (!sub || sub.includes('.') || !sub.startsWith(prefix)) {
     return null;
   }
 
-  const slug = sub.slice(prefix.length);
-  if (!/^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$/.test(slug)) {
-    return null;
-  }
-  return slug;
+  return parseTunnelLabel(sub.slice(prefix.length));
 }
 
 export default {
@@ -1131,30 +1156,40 @@ export default {
     const appDomain = (env.APP_DOMAIN || 'net.b1uegrey.xyz').toLowerCase();
     const tunnelPrefix = (env.TUNNEL_PREFIX || 't-').toLowerCase();
 
-    // 1. 内网 Web 穿透子域 (生产环境 t-<slug>.b1uegrey.xyz；本地测试支持 X-Tunnel-Host 或 /_t/<slug>)
-    const tunnelSlug = extractTunnelSlugFromHost(hostname, rootDomain, tunnelPrefix);
-    if (tunnelSlug && env.TUNNEL_HUB) {
-      const id = env.TUNNEL_HUB.idFromName(tunnelSlug);
+    // 1. 内网 Web 穿透子域 (生产环境 t-<slug>.b1uegrey.xyz 或通配 t-<slug>--<subhost>.b1uegrey.xyz)
+    const tunnelRoute = extractTunnelRouteFromHost(hostname, rootDomain, tunnelPrefix);
+    if (tunnelRoute && env.TUNNEL_HUB) {
+      const id = env.TUNNEL_HUB.idFromName(tunnelRoute.slug);
       const stub = env.TUNNEL_HUB.get(id);
+      if (tunnelRoute.wildcardSub) {
+        const headers = new Headers(request.headers);
+        headers.set('x-tunnel-wildcard-sub', tunnelRoute.wildcardSub);
+        const forwardedReq = new Request(request, { headers });
+        return stub.fetch(forwardedReq);
+      }
       return stub.fetch(request);
     }
 
-    // 1b. 本地开发环境便捷路径预览 (/_t/<slug>/...)，方便本地 wrangler dev 直接用浏览器测试
+    // 1b. 本地开发环境便捷路径预览 (/_t/<slug>/... 或 /_t/<slug>--<subhost>/...)
     if (isLocalDev && url.pathname.startsWith('/_t/') && env.TUNNEL_HUB) {
       const rest = url.pathname.slice(4);
       const slashIdx = rest.indexOf('/');
-      const pathSlug = (slashIdx === -1 ? rest : rest.slice(0, slashIdx)).toLowerCase();
-      if (/^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$/.test(pathSlug)) {
+      const rawLabel = (slashIdx === -1 ? rest : rest.slice(0, slashIdx)).toLowerCase();
+      const parsed = parseTunnelLabel(rawLabel);
+      if (parsed) {
         const subPath = slashIdx === -1 ? '/' : rest.slice(slashIdx);
         const rewrittenUrl = new URL(subPath + url.search, url.origin);
         const headers = new Headers(request.headers);
-        headers.set('x-tunnel-host', `${tunnelPrefix}${pathSlug}.${rootDomain}`);
+        headers.set('x-tunnel-host', `${tunnelPrefix}${rawLabel}.${rootDomain}`);
+        if (parsed.wildcardSub) {
+          headers.set('x-tunnel-wildcard-sub', parsed.wildcardSub);
+        }
         const proxiedReq = new Request(rewrittenUrl.toString(), {
           method: request.method,
           headers,
           body: ['GET', 'HEAD'].includes(request.method.toUpperCase()) ? undefined : request.body,
         });
-        const id = env.TUNNEL_HUB.idFromName(pathSlug);
+        const id = env.TUNNEL_HUB.idFromName(parsed.slug);
         const stub = env.TUNNEL_HUB.get(id);
         return stub.fetch(proxiedReq);
       }
