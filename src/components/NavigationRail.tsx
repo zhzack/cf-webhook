@@ -1,5 +1,6 @@
 import React from 'react';
 import { 
+  Globe,
   Radio, 
   Send, 
   Activity, 
@@ -8,12 +9,10 @@ import {
   LogOut, 
   ExternalLink,
   Shield,
-  Layers,
-  Sparkles
 } from 'lucide-react';
 import { User } from '../types';
 
-export type MainNavMode = 'inspector' | 'client' | 'tcp';
+export type MainNavMode = 'expose' | 'inspector' | 'client' | 'tcp';
 
 interface NavigationRailProps {
   activeMode: MainNavMode;
@@ -50,6 +49,13 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
 
   const navItems = [
     {
+      id: 'expose' as MainNavMode,
+      name: '内网 Web 穿透',
+      icon: Globe,
+      badge: null,
+      desc: '一行命令暴露内网 Web 服务至公网 HTTPS，支持权限保护与实时审计',
+    },
+    {
       id: 'inspector' as MainNavMode,
       name: 'Webhook 监听',
       icon: Radio,
@@ -76,12 +82,12 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
       {/* 顶部 Logo 标识 */}
       <div className="flex flex-col items-center gap-4">
         <div 
-          onClick={() => onModeChange('inspector')}
+          onClick={() => onModeChange('expose')}
           className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-cyan-400 p-0.5 cursor-pointer shadow-lg shadow-indigo-500/20 hover:scale-105 transition-all group"
-          title="cf-webhook 全栈网络调试平台"
+          title="EdgeNet · 边缘内网穿透与全栈网络调试平台"
         >
           <div className="w-full h-full bg-slate-950 rounded-[10px] flex items-center justify-center">
-            <Radio className="w-5 h-5 text-indigo-400 group-hover:text-cyan-300 transition-colors" />
+            <Globe className="w-5 h-5 text-indigo-400 group-hover:text-cyan-300 transition-colors" />
           </div>
         </div>
 
@@ -130,8 +136,8 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
               <Terminal className="w-5 h-5" />
             </button>
             <div className="absolute left-full ml-3 top-1/2 -translate-y-1/2 px-2.5 py-1.5 bg-slate-900 text-slate-100 text-xs font-medium rounded-lg shadow-xl border border-slate-800 whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
-              <div className="font-semibold text-emerald-400">内网穿透与代理</div>
-              <div className="text-[10px] text-slate-400 mt-0.5">获取 forward.mjs 脚本与配置</div>
+              <div className="font-semibold text-emerald-400">EdgeNet CLI 工具</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">获取 cli.mjs 一行穿透/转发/代理命令</div>
             </div>
           </div>
         </div>

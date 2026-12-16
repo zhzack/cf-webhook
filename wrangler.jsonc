@@ -2,14 +2,15 @@
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "cf-webhook",
 	"main": "server/index.ts",
-	"compatibility_date": "2024-09-23",
+	"compatibility_date": "2025-05-01",
 	"compatibility_flags": [
 		"nodejs_compat"
 	],
 	"assets": {
 		"directory": "./dist",
 		"binding": "ASSETS",
-		"not_found_handling": "single-page-application"
+		"not_found_handling": "single-page-application",
+		"run_worker_first": true
 	},
 	"d1_databases": [
 		{
@@ -18,15 +19,37 @@
 			"database_id": "af8e24e1-5515-4083-85dd-df928156e545"
 		}
 	],
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "TUNNEL_HUB",
+				"class_name": "TunnelHub"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": [
+				"TunnelHub"
+			]
+		}
+	],
 	"vars": {
 		"JWT_SECRET": "b1uegrey_shared_sso_secret_2026_xyz",
 		"ROOT_DOMAIN": "b1uegrey.xyz",
+		"APP_DOMAIN": "net.b1uegrey.xyz",
+		"TUNNEL_PREFIX": "t-",
 		"AUTH_URL": "https://auth.b1uegrey.xyz"
 	},
 	"routes": [
 		{
-			"pattern": "webhook.b1uegrey.xyz",
+			"pattern": "net.b1uegrey.xyz",
 			"custom_domain": true
+		},
+		{
+			"pattern": "*.b1uegrey.xyz/*",
+			"zone_name": "b1uegrey.xyz"
 		}
 	]
 }

@@ -159,14 +159,17 @@ export async function requireAuth(
 
   // 检查账号状态 (防封禁账号渗透)
   if (validPayload.status === 'disabled') {
-    return c.json({ error: '该账号已被管理员封禁，无法访问 Webhook 调试网关' }, 403);
+    return c.json({ error: '该账号已被管理员封禁，无法访问 EdgeNet 平台' }, 403);
   }
 
-  // 检查子系统授权矩阵
+  // 检查子系统授权矩阵 (同时兼容旧标识 webhook 与新标识 net)
   if (Array.isArray(validPayload.apps)) {
-    const isAllowed = validPayload.apps.includes('*') || validPayload.apps.includes('webhook');
+    const isAllowed =
+      validPayload.apps.includes('*') ||
+      validPayload.apps.includes('net') ||
+      validPayload.apps.includes('webhook');
     if (!isAllowed) {
-      return c.json({ error: '您尚未获得访问 Webhook 调试网关的权限，请联系管理员分配' }, 403);
+      return c.json({ error: '您尚未获得访问 EdgeNet 平台的权限，请联系管理员分配' }, 403);
     }
   }
 

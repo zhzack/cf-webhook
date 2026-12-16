@@ -87,3 +87,38 @@ export interface TcpPingResult {
   timestamp: number;
 }
 
+export interface TunnelItem {
+  slug: string;
+  user_id: string;
+  name?: string | null;
+  local_target?: string | null;
+  access_mode: 'public' | 'password' | 'sso';
+  access_password?: string;
+  has_password?: boolean;
+  status: 'online' | 'offline';
+  request_count: number;
+  active_ws_count?: number;
+  last_connected_at?: number | null;
+  last_active_at?: number | null;
+  created_at: number;
+  updated_at: number;
+  public_url: string;
+}
+
+export interface TunnelTrafficLog {
+  id: string;
+  method: string;
+  path: string;
+  status: number;
+  durationMs: number;
+  reqBytes: number;
+  resBytes: number;
+  ip: string;
+  userAgent: string;
+  contentType: string;
+  reqHeaders?: Record<string, string>;
+  resHeaders?: Record<string, string>;
+  error?: string;
+  timestamp: number;
+}
+

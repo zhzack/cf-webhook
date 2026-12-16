@@ -6,6 +6,8 @@ import { requireAuth, getOptionalUser, getBinUserRole } from './auth';
 import { authRouter } from './routes/auth';
 import { tunnelRouter } from './routes/tunnel';
 import { tcpRouter } from './routes/tcp';
+import { exposeRouter } from './routes/expose';
+export { TunnelHub } from './durable/TunnelHub';
 
 const app = new Hono<{ Bindings: Env; Variables: { user: UserSession; token: string } }>();
 
@@ -17,15 +19,17 @@ app.use('*', cors({
   allowHeaders: ['*'],
 }));
 
-// 提供内网转发客户端极速获取脚本 (公开免鉴权，通过 curl 管道直接下载)
-app.get('/forward.mjs', (c) => {
-  return new Response(forwardScript, {
+// 提供内网穿透与代理客户端极速获取脚本 (公开免鉴权，支持新短路径 /cli.mjs 与旧路径 /forward.mjs)
+const serveCliScript = () =>
+  new Response(forwardScript, {
     headers: {
       'Content-Type': 'application/javascript; charset=utf-8',
       'Cache-Control': 'no-cache',
     },
   });
-});
+
+app.get('/cli.mjs', serveCliScript);
+app.get('/forward.mjs', serveCliScript);
 
 // 辅助函数：安全兼容历史表结构变更
 let schemaEnsured = false;
@@ -185,7 +189,13 @@ const api = new Hono<{ Bindings: Env; Variables: { user: UserSession; token: str
 
 // 健康检查 (公开)
 api.get('/health', (c) => {
-  return c.json({ status: 'ok', service: 'cf-webhook', timestamp: Date.now() });
+  return c.json({
+    status: 'ok',
+    service: 'edgenet',
+    appDomain: c.env.APP_DOMAIN || 'net.b1uegrey.xyz',
+    tunnelPrefix: c.env.TUNNEL_PREFIX || 't-',
+    timestamp: Date.now(),
+  });
 });
 
 // 认证子路由 (/api/auth)
@@ -196,6 +206,9 @@ api.route('/', tunnelRouter);
 
 // TCP 端口探测路由 (/api/tcp/ping)
 api.route('/', tcpRouter);
+
+// 内网 Web 穿透隧道路由 (/api/expose/connect, /api/tunnels)
+api.route('/', exposeRouter);
 
 // 获取当前登录用户可访问的所有频道列表（我的频道 vs 与我协作）
 api.get('/bins', requireAuth, async (c) => {
@@ -1073,7 +1086,92 @@ app.get('*', async (c) => {
     }
     return res;
   }
-  return c.text('Webhook Inspector Backend is running. Frontend assets not built yet.', 404);
+  return c.text('EdgeNet Backend is running. Frontend assets not built yet.', 404);
 });
 
-export default app;
+// ----------------------------------------------------
+// 4. 顶层 Host 智能分流入口
+//    - t-<slug>.b1uegrey.xyz / t-<slug>.localhost -> TunnelHub Durable Object (内网 Web 穿透)
+//    - net.b1uegrey.xyz / localhost / 127.0.0.1 / *.workers.dev -> EdgeNet 控制台与 API
+//    - 其他未命中子域 (如 blog.b1uegrey.xyz 等) -> 透明回源透传，绝不干扰主站
+// ----------------------------------------------------
+function extractTunnelSlugFromHost(hostname: string, rootDomain: string, prefix: string): string | null {
+  const host = hostname.toLowerCase();
+  const suffixRoot = `.${rootDomain.toLowerCase()}`;
+  let sub = '';
+
+  if (host.endsWith(suffixRoot)) {
+    sub = host.slice(0, -suffixRoot.length);
+  } else if (host.endsWith('.localhost')) {
+    sub = host.slice(0, -'.localhost'.length);
+  } else {
+    return null;
+  }
+
+  // 仅匹配一级子域且以 t- 开头 (例如 t-demo)
+  if (!sub || sub.includes('.') || !sub.startsWith(prefix)) {
+    return null;
+  }
+
+  const slug = sub.slice(prefix.length);
+  if (!/^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$/.test(slug)) {
+    return null;
+  }
+  return slug;
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+    const isLocalDev = !request.headers.get('cf-ray');
+    const overrideHost = isLocalDev ? (request.headers.get('x-tunnel-host') || '').split(':')[0].trim().toLowerCase() : '';
+    const hostHeader = (request.headers.get('host') || '').split(':')[0].trim().toLowerCase();
+    const hostname = overrideHost || hostHeader || url.hostname.toLowerCase();
+    const rootDomain = (env.ROOT_DOMAIN || 'b1uegrey.xyz').toLowerCase();
+    const appDomain = (env.APP_DOMAIN || 'net.b1uegrey.xyz').toLowerCase();
+    const tunnelPrefix = (env.TUNNEL_PREFIX || 't-').toLowerCase();
+
+    // 1. 内网 Web 穿透子域 (生产环境 t-<slug>.b1uegrey.xyz；本地测试支持 X-Tunnel-Host 或 /_t/<slug>)
+    const tunnelSlug = extractTunnelSlugFromHost(hostname, rootDomain, tunnelPrefix);
+    if (tunnelSlug && env.TUNNEL_HUB) {
+      const id = env.TUNNEL_HUB.idFromName(tunnelSlug);
+      const stub = env.TUNNEL_HUB.get(id);
+      return stub.fetch(request);
+    }
+
+    // 1b. 本地开发环境便捷路径预览 (/_t/<slug>/...)，方便本地 wrangler dev 直接用浏览器测试
+    if (isLocalDev && url.pathname.startsWith('/_t/') && env.TUNNEL_HUB) {
+      const rest = url.pathname.slice(4);
+      const slashIdx = rest.indexOf('/');
+      const pathSlug = (slashIdx === -1 ? rest : rest.slice(0, slashIdx)).toLowerCase();
+      if (/^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$/.test(pathSlug)) {
+        const subPath = slashIdx === -1 ? '/' : rest.slice(slashIdx);
+        const rewrittenUrl = new URL(subPath + url.search, url.origin);
+        const headers = new Headers(request.headers);
+        headers.set('x-tunnel-host', `${tunnelPrefix}${pathSlug}.${rootDomain}`);
+        const proxiedReq = new Request(rewrittenUrl.toString(), {
+          method: request.method,
+          headers,
+          body: ['GET', 'HEAD'].includes(request.method.toUpperCase()) ? undefined : request.body,
+        });
+        const id = env.TUNNEL_HUB.idFromName(pathSlug);
+        const stub = env.TUNNEL_HUB.get(id);
+        return stub.fetch(proxiedReq);
+      }
+    }
+
+    // 2. EdgeNet 控制台主域 & 本地开发环境
+    const isConsoleHost =
+      hostname === appDomain ||
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname.endsWith('.workers.dev');
+
+    if (isConsoleHost) {
+      return app.fetch(request, env, ctx);
+    }
+
+    // 3. 其它泛域名捕获到的非本服务子域 (如 blog.b1uegrey.xyz)，透明放行回源
+    return fetch(request);
+  },
+};
