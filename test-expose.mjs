@@ -499,8 +499,8 @@ async function run() {
       headers: { Accept: 'text/html' },
     });
     assert(
-      offlineRes.status === 503 && offlineRes.body.toString('utf8').includes('当前未在线'),
-      'Disconnected tunnel returns styled 503 offline page'
+      offlineRes.status === 404 && offlineRes.body.toString('utf8').includes('404'),
+      'Disconnected tunnel returns clean 404 Not Found page'
     );
 
     // Step 15: Cleanup test tunnel

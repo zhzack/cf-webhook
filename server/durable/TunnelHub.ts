@@ -524,18 +524,18 @@ export class TunnelHub extends DurableObject<Env> {
     if (!agent) {
       const acceptsHtml = !isWsUpgrade && (request.headers.get('Accept') || '').includes('text/html');
       if (acceptsHtml) {
-        return renderStatusPage({
-          code: 503,
-          title: `隧道 t-${slug} 当前未在线`,
-          subtitle: '该内网服务尚未连接或已断开，请在目标机器终端执行以下一行命令立即恢复公网访问：',
-          command: `curl -sL https://${appDomain}/cli.mjs | node - expose 3000 -n ${slug} -k <YOUR_TOKEN>`,
-          appDomain,
-        });
+        return new Response(
+          '<!doctype html><html><head><meta charset="utf-8"><title>404 Not Found</title></head><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#020617;color:#94a3b8;font-family:system-ui,sans-serif;"><div style="text-align:center;"><h1 style="margin:0;font-size:48px;color:#e2e8f0;font-weight:700;">404</h1><p style="margin:8px 0 0;font-size:14px;">Not Found</p></div></body></html>',
+          {
+            status: 404,
+            headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+          }
+        );
       }
-      return Response.json(
-        { error: 'Tunnel offline', slug, message: `Tunnel t-${slug} is not connected.` },
-        { status: 503 }
-      );
+      return new Response('404 Not Found', {
+        status: 404,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
     }
 
     const attachment = (agent.deserializeAttachment() as AgentAttachment | null) || {
