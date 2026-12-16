@@ -8,6 +8,7 @@ import { ForwardModal } from './components/ForwardModal';
 import { ShareModal } from './components/ShareModal';
 import { ApiClient } from './components/ApiClient';
 import { TcpClient } from './components/TcpClient';
+import { TunnelManager } from './components/TunnelManager';
 import { NavigationRail, MainNavMode } from './components/NavigationRail';
 import { Bin, WebhookRecord, User, BinMember, OutboundRequestPayload } from './types';
 import { fetchApi } from './api';
@@ -15,7 +16,18 @@ import { fetchApi } from './api';
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
-  const [mainViewMode, setMainViewMode] = useState<MainNavMode>('inspector');
+  const [mainViewMode, setMainViewMode] = useState<MainNavMode>(() => {
+    if (typeof window !== 'undefined') {
+      const hasBinContext =
+        window.location.search.includes('bin=') || window.location.hash.includes('join=');
+      if (hasBinContext) return 'inspector';
+      const saved = localStorage.getItem('edgenet_nav_mode') as MainNavMode | null;
+      if (saved && ['expose', 'inspector', 'client', 'tcp'].includes(saved)) {
+        return saved;
+      }
+    }
+    return 'expose';
+  });
   const [clientInitialPayload, setClientInitialPayload] = useState<OutboundRequestPayload | null>(null);
   const [myBins, setMyBins] = useState<Bin[]>([]);
   const [sharedBins, setSharedBins] = useState<Bin[]>([]);
@@ -535,9 +547,16 @@ export default function App() {
     window.addEventListener('mouseup', onMouseUp);
   };
 
+  const handleModeChange = (mode: MainNavMode) => {
+    setMainViewMode(mode);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('edgenet_nav_mode', mode);
+    }
+  };
+
   const canEdit = bin ? (bin.role === 'owner' || bin.role === 'editor' || !bin.user_id) : true;
   const currentWebhookUrl = bin
-    ? `${typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? window.location.origin : 'https://webhook.b1uegrey.xyz'}/bin/${bin.id}`
+    ? `${typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? window.location.origin : 'https://net.b1uegrey.xyz'}/bin/${bin.id}`
     : '';
 
   if (authLoading) {
@@ -554,7 +573,7 @@ export default function App() {
       {/* 最左侧一级主功能导航 Rail */}
       <NavigationRail
         activeMode={mainViewMode}
-        onModeChange={setMainViewMode}
+        onModeChange={handleModeChange}
         onOpenForward={() => setIsForwardOpen(true)}
         requestCount={requests.length}
         user={user}
@@ -564,6 +583,18 @@ export default function App() {
 
       {/* 主工作区 */}
       <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden">
+        {mainViewMode === 'expose' && (
+          <main className="flex-1 flex overflow-hidden relative select-text">
+            <TunnelManager
+              token={authToken}
+              onOpenInClient={(payload) => {
+                setClientInitialPayload(payload);
+                handleModeChange('client');
+              }}
+            />
+          </main>
+        )}
+
         {mainViewMode === 'inspector' && (
           <>
             <Header

@@ -4,12 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev:worker": "wrangler dev",
+    "sync:cli": "node scripts/sync-cli.mjs",
+    "dev:worker": "node scripts/sync-cli.mjs && wrangler dev",
     "dev:web": "vite",
     "dev": "vite",
-    "build:web": "vite build",
-    "build": "vite build",
-    "deploy": "vite build && wrangler deploy",
+    "build:web": "node scripts/sync-cli.mjs && vite build",
+    "build": "node scripts/sync-cli.mjs && vite build",
+    "deploy": "node scripts/sync-cli.mjs && vite build && wrangler deploy",
     "forward": "node scripts/forward.mjs"
   },
   "dependencies": {

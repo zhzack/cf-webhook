@@ -21,11 +21,11 @@ export const ForwardModal: React.FC<ForwardModalProps> = ({
   if (!isOpen || !bin) return null;
 
   const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-  const serverOrigin = isLocal ? window.location.origin : 'https://webhook.b1uegrey.xyz';
+  const serverOrigin = isLocal ? window.location.origin : 'https://net.b1uegrey.xyz';
   const tokenFlag = token ? ` -k ${token}` : '';
 
   // 1. 免克隆一行运行命令
-  const oneLineCmd = `curl -sL ${serverOrigin}/forward.mjs | node - -b ${bin.id} -t ${targetUrl}${tokenFlag}`;
+  const oneLineCmd = `curl -sL ${serverOrigin}/cli.mjs | node - -b ${bin.id} -t ${targetUrl}${tokenFlag}`;
 
   // 2. 本地项目内运行命令
   const localProjectCmd = `node scripts/forward.mjs -b ${bin.id} -t ${targetUrl}${tokenFlag}`;

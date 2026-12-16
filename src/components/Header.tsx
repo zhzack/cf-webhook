@@ -78,7 +78,7 @@ export const Header: React.FC<HeaderProps> = ({
     (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
   const baseUrl = isLocal 
     ? `${window.location.origin}/bin`
-    : `https://webhook.b1uegrey.xyz/bin`;
+    : `https://net.b1uegrey.xyz/bin`;
   
   const webhookUrl = bin ? `${baseUrl}/${bin.id}` : '';
 

@@ -1,4 +1,4 @@
--- Webhook Inspector D1 Schema
+-- EdgeNet D1 Schema (Web Tunnel + Webhook Inspector + Network Debugger)
 
 -- 用户表
 CREATE TABLE IF NOT EXISTS users (
@@ -60,3 +60,21 @@ CREATE TABLE IF NOT EXISTS requests (
 );
 
 CREATE INDEX IF NOT EXISTS idx_requests_bin_created ON requests (bin_id, created_at DESC);
+
+-- 内网 Web 穿透隧道表 (Tunnels)
+CREATE TABLE IF NOT EXISTS tunnels (
+  slug TEXT PRIMARY KEY, -- 子域标识，例如 demo -> https://t-demo.b1uegrey.xyz
+  user_id TEXT NOT NULL, -- 拥有者ID
+  name TEXT, -- 展示名称
+  local_target TEXT, -- 最近一次上报的内网目标，例如 http://127.0.0.1:3000
+  access_mode TEXT NOT NULL DEFAULT 'public', -- public | password | sso
+  access_password TEXT, -- password 模式下的访问口令
+  status TEXT NOT NULL DEFAULT 'offline', -- online | offline
+  request_count INTEGER NOT NULL DEFAULT 0,
+  last_connected_at INTEGER,
+  last_active_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tunnels_user ON tunnels (user_id);
