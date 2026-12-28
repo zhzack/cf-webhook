@@ -1170,6 +1170,14 @@ export default {
       return stub.fetch(request);
     }
 
+    // 1a. CF-Remote 设备专属域名 (r-<slug>.b1uegrey.xyz) 与子服务映射域名 (s-<slug>.b1uegrey.xyz)
+    if (env.CF_REMOTE && hostname.endsWith('.' + rootDomain)) {
+      const sub = hostname.slice(0, -(rootDomain.length + 1));
+      if (!sub.includes('.') && (sub.startsWith('r-') || sub.startsWith('s-')) && sub.length > 2) {
+        return env.CF_REMOTE.fetch(request);
+      }
+    }
+
     // 1b. 本地开发环境便捷路径预览 (/_t/<slug>/... 或 /_t/<slug>--<subhost>/...)
     if (isLocalDev && url.pathname.startsWith('/_t/') && env.TUNNEL_HUB) {
       const rest = url.pathname.slice(4);

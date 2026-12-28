@@ -1,6 +1,7 @@
 export interface Env {
   DB: D1Database;
   TUNNEL_HUB: DurableObjectNamespace;
+  CF_REMOTE?: Fetcher;
   ASSETS?: Fetcher;
   JWT_SECRET?: string;
   AUTH_URL?: string;

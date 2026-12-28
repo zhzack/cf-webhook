@@ -27,6 +27,12 @@
 			}
 		]
 	},
+	"services": [
+		{
+			"binding": "CF_REMOTE",
+			"service": "cf-remote"
+		}
+	],
 	"migrations": [
 		{
 			"tag": "v1",
