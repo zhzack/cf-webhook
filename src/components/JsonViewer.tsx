@@ -50,7 +50,7 @@ export const JsonViewer: React.FC<JsonViewerProps> = ({ content, isJson = true }
               cls = 'text-emerald-300'; // 字符串值
             }
           } else if (/true|false/.test(match)) {
-            cls = 'text-purple-400 font-semibold'; // 布尔值
+            cls = 'text-foreground/90 font-semibold'; // 布尔值
           } else if (/null/.test(match)) {
             cls = 'text-slate-500 italic font-mono'; // Null
           }
@@ -81,7 +81,7 @@ export const JsonViewer: React.FC<JsonViewerProps> = ({ content, isJson = true }
       <div className="px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between text-xs">
         <div className="flex items-center gap-2">
           <span className="font-mono text-[11px] text-slate-400 flex items-center gap-1">
-            <FileCode className="w-3.5 h-3.5 text-indigo-400" />
+            <FileCode className="w-3.5 h-3.5 text-foreground/90" />
             {parseSuccess ? 'JSON' : 'RAW TEXT'}
           </span>
           <span className="text-slate-600">|</span>
@@ -96,7 +96,7 @@ export const JsonViewer: React.FC<JsonViewerProps> = ({ content, isJson = true }
               onClick={() => setIsRaw(!isRaw)}
               className={`px-2 py-0.5 rounded text-[11px] font-mono transition ${
                 isRaw
-                  ? 'bg-indigo-600 text-white'
+                  ? 'bg-primary text-primary-foreground'
                   : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
               }`}
               title="切换彩色格式化与原始纯文本"
@@ -108,7 +108,7 @@ export const JsonViewer: React.FC<JsonViewerProps> = ({ content, isJson = true }
           <button
             onClick={() => setWordWrap(!wordWrap)}
             className={`p-1 rounded text-slate-400 hover:text-slate-200 transition ${
-              wordWrap ? 'bg-indigo-600/30 text-indigo-300' : 'hover:bg-slate-800'
+              wordWrap ? 'bg-secondary text-foreground/90' : 'hover:bg-slate-800'
             }`}
             title={wordWrap ? '已开启自动换行' : '开启自动换行'}
           >

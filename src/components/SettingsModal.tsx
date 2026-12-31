@@ -1,5 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { X, Check, ShieldCheck, Sparkles } from 'lucide-react';
+import { ShieldCheck, Sparkles } from 'lucide-react';
+import {
+  Button,
+  Input,
+  Label,
+  Modal,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+  Textarea,
+  toast,
+} from '@b1uegrey/ui';
 import { Bin } from '../types';
 
 interface SettingsModalProps {
@@ -13,6 +27,16 @@ interface SettingsModalProps {
     feishu_auto_challenge: boolean;
   }) => Promise<void>;
 }
+
+const STATUS_OPTIONS = [
+  { value: '200', label: '200 OK' },
+  { value: '201', label: '201 Created' },
+  { value: '204', label: '204 No Content' },
+  { value: '400', label: '400 Bad Request' },
+  { value: '401', label: '401 Unauthorized' },
+  { value: '404', label: '404 Not Found' },
+  { value: '500', label: '500 Internal Error' },
+];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
@@ -35,8 +59,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }, [bin]);
 
-  if (!isOpen) return null;
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -47,131 +69,101 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         response_body: body,
         feishu_auto_challenge: feishuAuto,
       });
+      toast.success('Webhook 响应配置已保存');
       onClose();
+    } catch (err: any) {
+      toast.error(err?.message || '保存配置失败');
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-      <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-lg w-full shadow-2xl overflow-hidden">
-        
-        {/* 标题 */}
-        <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
-          <h3 className="font-semibold text-slate-100 text-sm flex items-center gap-2">
-            <span>Webhook 自定义响应配置</span>
-          </h3>
-          <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-slate-200 transition"
-          >
-            <X className="w-4 h-4" />
-          </button>
+    <Modal
+      open={isOpen}
+      onOpenChange={(open) => !open && onClose()}
+      title="Webhook 自定义响应配置"
+      description="自定义边缘节点接收到入站 Webhook 时的 HTTP 响应内容"
+      className="max-w-lg"
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {/* 飞书专属智能响应开关 */}
+        <div className="p-3.5 rounded-xl bg-muted/50 border border-border flex items-start gap-3">
+          <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+          <div className="flex-1 space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-foreground">
+                飞书 URL 校验自动应答
+              </span>
+              <Switch checked={feishuAuto} onCheckedChange={setFeishuAuto} />
+            </div>
+            <p className="text-muted-foreground text-[11px] leading-relaxed">
+              当飞书开放平台发起 <code className="font-mono text-foreground">url_verification</code> 握手挑战时，边缘节点将 10ms 极速回包。
+            </p>
+          </div>
         </div>
 
-        {/* 表单 */}
-        <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs">
-          
-          {/* 飞书专属智能响应开关 */}
-          <div className="p-3.5 rounded-lg bg-indigo-950/40 border border-indigo-500/30 flex items-start gap-3">
-            <ShieldCheck className="w-5 h-5 text-indigo-400 flex-shrink-0 mt-0.5" />
-            <div className="flex-1">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-200">飞书 URL 校验自动应答 (推荐)</span>
-                <input
-                  type="checkbox"
-                  checked={feishuAuto}
-                  onChange={(e) => setFeishuAuto(e.target.checked)}
-                  className="rounded border-slate-700 text-indigo-600 focus:ring-indigo-500 h-4 w-4"
-                />
-              </div>
-              <p className="text-slate-400 text-[11px] mt-1 leading-relaxed">
-                当飞书开放平台发起 <code>url_verification</code> 握手挑战时，边缘节点将以 10 毫秒极速回包，确保配置顺利通过。
-              </p>
-            </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <Label>HTTP 状态码</Label>
+            <Select value={String(status)} onValueChange={(v) => setStatus(Number(v))}>
+              <SelectTrigger className="font-mono text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {STATUS_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            {/* 状态码 */}
-            <div>
-              <label className="block text-slate-300 font-medium mb-1">
-                HTTP 返回状态码
-              </label>
-              <select
-                value={status}
-                onChange={(e) => setStatus(Number(e.target.value))}
-                className="w-full bg-slate-950 border border-slate-800 rounded-md p-2 text-slate-200 outline-none focus:border-indigo-500 font-mono"
-              >
-                <option value={200}>200 OK</option>
-                <option value={201}>201 Created</option>
-                <option value={204}>204 No Content</option>
-                <option value={400}>400 Bad Request</option>
-                <option value={401}>401 Unauthorized</option>
-                <option value={404}>404 Not Found</option>
-                <option value={500}>500 Internal Error</option>
-              </select>
-            </div>
-
-            {/* Content-Type */}
-            <div>
-              <label className="block text-slate-300 font-medium mb-1">
-                Content-Type
-              </label>
-              <input
-                type="text"
-                value={contentType}
-                onChange={(e) => setContentType(e.target.value)}
-                placeholder="application/json"
-                className="w-full bg-slate-950 border border-slate-800 rounded-md p-2 text-slate-200 outline-none focus:border-indigo-500 font-mono"
-              />
-            </div>
-          </div>
-
-          {/* Response Body */}
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-slate-300 font-medium">
-                默认返回 Body (Mock 报文)
-              </label>
-              <button
-                type="button"
-                onClick={() => setBody(JSON.stringify({ code: 0, msg: 'success', timestamp: Date.now() }, null, 2))}
-                className="text-[11px] text-indigo-400 hover:text-indigo-300 flex items-center gap-1"
-              >
-                <Sparkles className="w-3 h-3" />
-                填入常用 JSON
-              </button>
-            </div>
-            <textarea
-              rows={4}
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-md p-2.5 text-slate-200 font-mono outline-none focus:border-indigo-500"
+          <div className="space-y-1.5">
+            <Label htmlFor="resp-ct">Content-Type</Label>
+            <Input
+              id="resp-ct"
+              value={contentType}
+              onChange={(e) => setContentType(e.target.value)}
+              placeholder="application/json"
+              className="font-mono text-xs"
             />
           </div>
+        </div>
 
-          <div className="pt-2 flex items-center justify-end gap-2">
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <Label htmlFor="resp-body">默认返回 Body (Mock 报文)</Label>
             <button
               type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
+              onClick={() =>
+                setBody(JSON.stringify({ code: 0, msg: 'success', timestamp: Date.now() }, null, 2))
+              }
+              className="text-[11px] text-muted-foreground hover:text-foreground inline-flex items-center gap-1 transition-colors"
             >
-              取消
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium shadow transition disabled:opacity-50"
-            >
-              {saving ? '保存中...' : '保存配置'}
+              <Sparkles className="w-3 h-3" />
+              填入常用 JSON
             </button>
           </div>
+          <Textarea
+            id="resp-body"
+            rows={4}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            className="font-mono text-xs"
+          />
+        </div>
 
-        </form>
-
-      </div>
-    </div>
+        <div className="pt-2 flex items-center justify-end gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={onClose}>
+            取消
+          </Button>
+          <Button type="submit" size="sm" loading={saving}>
+            {saving ? '保存中...' : '保存配置'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 };
-

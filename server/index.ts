@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { cors } from 'hono/cors';
+import { createStandardCors } from '@b1uegrey/cf-auth';
 import { Env, Bin, WebhookRecord, UserSession, BinMember, OutboundRequestPayload, OutboundResponseData } from './types';
 import { forwardScript } from './forwardScript';
 import { requireAuth, getOptionalUser, getBinUserRole } from './auth';
@@ -12,12 +12,7 @@ export { TunnelHub } from './durable/TunnelHub';
 const app = new Hono<{ Bindings: Env; Variables: { user: UserSession; token: string } }>();
 
 // CORS 配置 (允许凭证跨子域传递)
-app.use('*', cors({
-  origin: (origin) => origin || '*',
-  credentials: true,
-  allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD'],
-  allowHeaders: ['*'],
-}));
+app.use('*', createStandardCors());
 
 // 提供内网穿透与代理客户端极速获取脚本 (公开免鉴权，支持新短路径 /cli.mjs 与旧路径 /forward.mjs)
 const serveCliScript = () =>

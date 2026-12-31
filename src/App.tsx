@@ -12,6 +12,12 @@ import { TunnelManager } from './components/TunnelManager';
 import { NavigationRail, MainNavMode } from './components/NavigationRail';
 import { Bin, WebhookRecord, User, BinMember, OutboundRequestPayload } from './types';
 import { fetchApi } from './api';
+import {
+  bootstrapSsoToken,
+  buildSsoRedirectUrl,
+  isProductionRootHost,
+  onUnauthorized,
+} from '@b1uegrey/cf-client';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -73,31 +79,18 @@ export default function App() {
 
   // 1. 检查 SSO 鉴权状态与加载用户信息
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const urlSsoToken = params.get('sso_token');
-      if (urlSsoToken) {
-        sessionStorage.setItem('sso_token', urlSsoToken);
-        setAuthToken(urlSsoToken);
-        params.delete('sso_token');
-        const newSearch = params.toString() ? `?${params.toString()}` : '';
-        window.history.replaceState(null, '', window.location.pathname + newSearch + window.location.hash);
-      }
+    const bootstrapped = bootstrapSsoToken();
+    if (bootstrapped) {
+      setAuthToken(bootstrapped);
     }
 
     checkAuthAndInit();
 
-    const handleUnauthorized = () => {
-      const host = window.location.hostname;
-      if (host === 'b1uegrey.xyz' || host.endsWith('.b1uegrey.xyz')) {
-        window.location.href = `${ssoAuthUrl}/?redirect=${encodeURIComponent(window.location.href)}`;
+    return onUnauthorized(() => {
+      if (isProductionRootHost()) {
+        window.location.href = buildSsoRedirectUrl(ssoAuthUrl);
       }
-    };
-
-    window.addEventListener('auth:unauthorized', handleUnauthorized);
-    return () => {
-      window.removeEventListener('auth:unauthorized', handleUnauthorized);
-    };
+    });
   }, [ssoAuthUrl]);
 
   const checkAuthAndInit = async () => {
@@ -562,7 +555,7 @@ export default function App() {
   if (authLoading) {
     return (
       <div className="flex flex-col items-center justify-center h-screen w-screen bg-slate-950 text-slate-100">
-        <div className="w-10 h-10 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin mb-4" />
+        <div className="w-10 h-10 border-2 border-border border-t-transparent rounded-full animate-spin mb-4" />
         <p className="text-xs text-slate-400">正在接入 b1uegrey 统一通行证安全校验...</p>
       </div>
     );
@@ -641,8 +634,8 @@ export default function App() {
               {!isMobile && (
                 <div
                   onMouseDown={handleMouseDownResize}
-                  className={`w-1 cursor-col-resize hover:bg-indigo-500 transition-colors flex-shrink-0 relative group z-10 ${
-                    isResizing ? 'bg-indigo-500' : 'bg-slate-800'
+                  className={`w-1 cursor-col-resize hover:bg-primary/90 transition-colors flex-shrink-0 relative group z-10 ${
+                    isResizing ? 'bg-primary' : 'bg-slate-800'
                   }`}
                   title="左右拖动调整分栏宽度"
                 >

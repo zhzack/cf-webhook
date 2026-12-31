@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Dialog, DialogContent } from '@b1uegrey/ui';
 import { 
   Send, 
   Plus, 
@@ -697,12 +698,12 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
               onClick={() => setSendNode('edge')}
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
                 sendNode === 'edge'
-                  ? 'bg-indigo-600 text-white shadow-sm font-semibold'
+                  ? 'bg-primary text-primary-foreground shadow-sm font-semibold'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
               title="由 Cloudflare 全球边缘 Worker 代发：海外直连 (免代理访问 Telegram/OpenAI)、无跨域限制"
             >
-              <Globe className="w-3.5 h-3.5 text-indigo-300" />
+              <Globe className="w-3.5 h-3.5 text-foreground/90" />
               <span>CF 边缘代理</span>
             </button>
             <button
@@ -738,7 +739,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition"
             title="从任意 cURL 命令一键导入参数"
           >
-            <Upload className="w-3.5 h-3.5 text-indigo-400" />
+            <Upload className="w-3.5 h-3.5 text-foreground/90" />
             <span>导入 cURL</span>
           </button>
 
@@ -747,7 +748,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
             onClick={() => setIsHistoryOpen(!isHistoryOpen)}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
               isHistoryOpen 
-                ? 'bg-indigo-600 text-white border-indigo-500' 
+                ? 'bg-primary text-primary-foreground border-border' 
                 : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
             }`}
             title="查看近期调试发包历史"
@@ -798,7 +799,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                 handleSendRequest();
               }
             }}
-            className="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-lg px-3 py-2 text-xs font-mono text-indigo-200 outline-none transition"
+            className="w-full bg-slate-950 border border-slate-800 focus:border-border rounded-lg px-3 py-2 text-xs font-mono text-foreground/90 outline-none transition"
           />
         </div>
 
@@ -806,7 +807,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
         <button
           onClick={handleSendRequest}
           disabled={isLoading || !url.trim()}
-          className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold shadow-md transition flex-shrink-0"
+          className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground text-xs font-semibold shadow-md transition flex-shrink-0"
           title="发送请求 (快捷键: Ctrl + Enter)"
         >
           <Send className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
@@ -825,7 +826,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
               onClick={() => setActiveReqTab('params')}
               className={`px-3 py-2 text-xs font-medium border-b-2 transition ${
                 activeReqTab === 'params'
-                  ? 'border-indigo-500 text-indigo-400 font-semibold'
+                  ? 'border-border text-foreground/90 font-semibold'
                   : 'border-transparent text-slate-400 hover:text-slate-200'
               }`}
             >
@@ -835,7 +836,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
               onClick={() => setActiveReqTab('headers')}
               className={`px-3 py-2 text-xs font-medium border-b-2 transition ${
                 activeReqTab === 'headers'
-                  ? 'border-indigo-500 text-indigo-400 font-semibold'
+                  ? 'border-border text-foreground/90 font-semibold'
                   : 'border-transparent text-slate-400 hover:text-slate-200'
               }`}
             >
@@ -845,7 +846,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
               onClick={() => setActiveReqTab('auth')}
               className={`px-3 py-2 text-xs font-medium border-b-2 transition ${
                 activeReqTab === 'auth'
-                  ? 'border-indigo-500 text-indigo-400 font-semibold'
+                  ? 'border-border text-foreground/90 font-semibold'
                   : 'border-transparent text-slate-400 hover:text-slate-200'
               }`}
             >
@@ -855,11 +856,11 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
               onClick={() => setActiveReqTab('body')}
               className={`px-3 py-2 text-xs font-medium border-b-2 transition ${
                 activeReqTab === 'body'
-                  ? 'border-indigo-500 text-indigo-400 font-semibold'
+                  ? 'border-border text-foreground/90 font-semibold'
                   : 'border-transparent text-slate-400 hover:text-slate-200'
               }`}
             >
-              Body {bodyType !== 'none' && <span className="text-indigo-400 text-[10px]">●</span>}
+              Body {bodyType !== 'none' && <span className="text-foreground/90 text-[10px]">●</span>}
             </button>
           </div>
 
@@ -875,7 +876,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                       const newItems = [...params, { id: crypto.randomUUID(), enabled: true, key: '', value: '' }];
                       setParams(newItems);
                     }}
-                    className="text-indigo-400 hover:text-indigo-300 flex items-center gap-1"
+                    className="text-foreground/90 hover:text-foreground/90 flex items-center gap-1"
                   >
                     <Plus className="w-3 h-3" /> 添加参数
                   </button>
@@ -892,7 +893,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                           setParams(updated);
                           updateUrlFromParams(updated);
                         }}
-                        className="rounded border-slate-700 text-indigo-600 focus:ring-0 ml-1"
+                        className="rounded border-slate-700 text-foreground/90 focus:ring-0 ml-1"
                       />
                       <input
                         type="text"
@@ -915,7 +916,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                           setParams(updated);
                           updateUrlFromParams(updated);
                         }}
-                        className="flex-1 bg-transparent border-0 px-2 py-1 text-indigo-200 font-mono text-xs focus:ring-0 outline-none"
+                        className="flex-1 bg-transparent border-0 px-2 py-1 text-foreground/90 font-mono text-xs focus:ring-0 outline-none"
                       />
                       <button
                         onClick={() => {
@@ -943,7 +944,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                       const newItems = [...headers, { id: crypto.randomUUID(), enabled: true, key: '', value: '' }];
                       setHeaders(newItems);
                     }}
-                    className="text-indigo-400 hover:text-indigo-300 flex items-center gap-1"
+                    className="text-foreground/90 hover:text-foreground/90 flex items-center gap-1"
                   >
                     <Plus className="w-3 h-3" /> 添加标头
                   </button>
@@ -959,7 +960,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                           const updated = headers.map((item, i) => (i === idx ? { ...item, enabled: e.target.checked } : item));
                           setHeaders(updated);
                         }}
-                        className="rounded border-slate-700 text-indigo-600 focus:ring-0 ml-1"
+                        className="rounded border-slate-700 text-foreground/90 focus:ring-0 ml-1"
                       />
                       <input
                         type="text"
@@ -980,7 +981,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                           const updated = headers.map((item, i) => (i === idx ? { ...item, value: e.target.value } : item));
                           setHeaders(updated);
                         }}
-                        className="flex-1 bg-transparent border-0 px-2 py-1 text-indigo-200 font-mono text-xs focus:ring-0 outline-none"
+                        className="flex-1 bg-transparent border-0 px-2 py-1 text-foreground/90 font-mono text-xs focus:ring-0 outline-none"
                       />
                       <button
                         onClick={() => {
@@ -1005,7 +1006,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                   <select
                     value={authType}
                     onChange={(e) => setAuthType(e.target.value as any)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 outline-none focus:border-indigo-500"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 outline-none focus:border-border"
                   >
                     <option value="none">无需认证 (No Auth)</option>
                     <option value="bearer">Bearer Token</option>
@@ -1021,7 +1022,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                       placeholder="例如: eyJhbGciOi..."
                       value={bearerToken}
                       onChange={(e) => setBearerToken(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs font-mono text-slate-200 outline-none focus:border-indigo-500"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs font-mono text-slate-200 outline-none focus:border-border"
                     />
                   </div>
                 )}
@@ -1034,7 +1035,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                         type="text"
                         value={basicUser}
                         onChange={(e) => setBasicUser(e.target.value)}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs font-mono text-slate-200 outline-none focus:border-indigo-500"
+                        className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs font-mono text-slate-200 outline-none focus:border-border"
                       />
                     </div>
                     <div>
@@ -1043,7 +1044,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                         type="password"
                         value={basicPass}
                         onChange={(e) => setBasicPass(e.target.value)}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs font-mono text-slate-200 outline-none focus:border-indigo-500"
+                        className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs font-mono text-slate-200 outline-none focus:border-border"
                       />
                     </div>
                   </div>
@@ -1085,7 +1086,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                   {bodyType === 'json' && (
                     <button
                       onClick={handleFormatJson}
-                      className="text-[11px] text-indigo-400 hover:text-indigo-300 flex items-center gap-1"
+                      className="text-[11px] text-foreground/90 hover:text-foreground/90 flex items-center gap-1"
                     >
                       <Sparkles className="w-3 h-3" /> 格式化 JSON
                     </button>
@@ -1097,7 +1098,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                     rows={12}
                     value={bodyContent}
                     onChange={(e) => setBodyContent(e.target.value)}
-                    className="w-full flex-1 bg-slate-950 border border-slate-800 rounded-lg p-3 font-mono text-xs text-indigo-200 outline-none focus:border-indigo-500 leading-relaxed"
+                    className="w-full flex-1 bg-slate-950 border border-slate-800 rounded-lg p-3 font-mono text-xs text-foreground/90 outline-none focus:border-border leading-relaxed"
                   />
                 )}
               </div>
@@ -1143,7 +1144,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                   onClick={() => setActiveResTab('body')}
                   className={`px-2.5 py-1 text-xs rounded transition ${
                     activeResTab === 'body'
-                      ? 'bg-indigo-600 text-white font-medium'
+                      ? 'bg-primary text-primary-foreground font-medium'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
@@ -1153,7 +1154,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                   onClick={() => setActiveResTab('headers')}
                   className={`px-2.5 py-1 text-xs rounded transition ${
                     activeResTab === 'headers'
-                      ? 'bg-indigo-600 text-white font-medium'
+                      ? 'bg-primary text-primary-foreground font-medium'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
@@ -1163,7 +1164,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                   onClick={() => setActiveResTab('curl')}
                   className={`px-2.5 py-1 text-xs rounded transition ${
                     activeResTab === 'curl'
-                      ? 'bg-indigo-600 text-white font-medium'
+                      ? 'bg-primary text-primary-foreground font-medium'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
@@ -1178,7 +1179,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
             {!response && !isLoading && (
               <div className="h-full flex flex-col items-center justify-center text-center p-8 text-slate-500 space-y-3">
                 <div className="w-14 h-14 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-600 shadow-inner">
-                  <Globe className="w-7 h-7 text-indigo-400/80" />
+                  <Globe className="w-7 h-7 text-foreground/90/80" />
                 </div>
                 <div>
                   <h4 className="font-semibold text-slate-300 text-sm">准备发送 HTTP 请求</h4>
@@ -1209,7 +1210,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                   </button>
                   <button
                     onClick={() => setIsPresetsOpen(true)}
-                    className="px-2.5 py-1 rounded-md bg-indigo-950/60 hover:bg-indigo-900/60 border border-indigo-800/60 text-[11px] font-mono text-indigo-300 transition"
+                    className="px-2.5 py-1 rounded-md bg-muted/60 hover:bg-secondary border border-border text-[11px] font-mono text-foreground/90 transition"
                   >
                     ✨ 查看所有模板预设...
                   </button>
@@ -1219,7 +1220,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
 
             {isLoading && (
               <div className="h-full flex flex-col items-center justify-center space-y-3">
-                <div className="w-8 h-8 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+                <div className="w-8 h-8 border-2 border-border border-t-transparent rounded-full animate-spin" />
                 <span className="text-xs text-slate-400 font-mono">正在连接目标服务器...</span>
               </div>
             )}
@@ -1252,7 +1253,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                       <tbody className="divide-y divide-slate-800/60 bg-slate-950">
                         {Object.entries(response.headers || {}).map(([k, v]) => (
                           <tr key={k} className="hover:bg-slate-900/40">
-                            <td className="p-2.5 text-indigo-300 font-semibold select-all break-all align-top">
+                            <td className="p-2.5 text-foreground/90 font-semibold select-all break-all align-top">
                               {k}
                             </td>
                             <td className="p-2.5 text-slate-300 select-all break-all">
@@ -1290,9 +1291,11 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
         </div>
 
         {/* 预设模板模态框 */}
-        {isPresetsOpen && (
-          <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col shadow-2xl animate-in zoom-in-95 duration-150">
+        <Dialog open={isPresetsOpen} onOpenChange={setIsPresetsOpen}>
+          <DialogContent
+            hideCloseButton
+            className="bg-card border border-border rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col p-0 gap-0 shadow-2xl overflow-hidden"
+          >
               <div className="p-4 border-b border-slate-800 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <div className="p-1.5 rounded-lg bg-amber-500/20 text-amber-400">
@@ -1322,11 +1325,11 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                           <div
                             key={preset.id}
                             onClick={() => handleApplyPreset(preset)}
-                            className="p-3 rounded-xl bg-slate-950/70 hover:bg-slate-800/80 border border-slate-800/80 hover:border-indigo-500/50 transition cursor-pointer group flex flex-col justify-between"
+                            className="p-3 rounded-xl bg-slate-950/70 hover:bg-slate-800/80 border border-slate-800/80 hover:border-border transition cursor-pointer group flex flex-col justify-between"
                           >
                             <div>
                               <div className="flex items-center justify-between gap-1 mb-1.5">
-                                <span className="text-sm flex items-center gap-1.5 font-medium text-slate-200 group-hover:text-indigo-300 transition">
+                                <span className="text-sm flex items-center gap-1.5 font-medium text-slate-200 group-hover:text-foreground/90 transition">
                                   <span>{preset.icon}</span>
                                   <span>{preset.name}</span>
                                 </span>
@@ -1348,17 +1351,18 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                   );
                 })}
               </div>
-            </div>
-          </div>
-        )}
+          </DialogContent>
+        </Dialog>
 
         {/* cURL 导入模态框 */}
-        {isCurlModalOpen && (
-          <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl flex flex-col shadow-2xl animate-in zoom-in-95 duration-150">
+        <Dialog open={isCurlModalOpen} onOpenChange={setIsCurlModalOpen}>
+          <DialogContent
+            hideCloseButton
+            className="bg-card border border-border rounded-2xl w-full max-w-xl flex flex-col p-0 gap-0 shadow-2xl overflow-hidden"
+          >
               <div className="p-4 border-b border-slate-800 flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <div className="p-1.5 rounded-lg bg-indigo-500/20 text-indigo-400">
+                  <div className="p-1.5 rounded-lg bg-secondary text-foreground/90">
                     <Upload className="w-4 h-4" />
                   </div>
                   <h3 className="text-sm font-semibold text-slate-200">导入 cURL 命令</h3>
@@ -1381,7 +1385,7 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                   placeholder={`curl -X POST "https://api.example.com/v1/test" \\\n  -H "Content-Type: application/json" \\\n  -d '{"name": "test"}'`}
                   value={curlInputText}
                   onChange={(e) => setCurlInputText(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-xs text-indigo-200 outline-none focus:border-indigo-500 leading-relaxed"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-xs text-foreground/90 outline-none focus:border-border leading-relaxed"
                 />
 
                 {curlError && (
@@ -1404,22 +1408,21 @@ export const ApiClient: React.FC<ApiClientProps> = ({ initialPayload }) => {
                   <button
                     onClick={handleImportCurl}
                     disabled={!curlInputText.trim()}
-                    className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold shadow transition"
+                    className="px-4 py-2 rounded-lg bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground text-xs font-semibold shadow transition"
                   >
                     解析并导入
                   </button>
                 </div>
               </div>
-            </div>
-          </div>
-        )}
+          </DialogContent>
+        </Dialog>
 
         {/* 历史记录侧边抽屉 */}
         {isHistoryOpen && (
           <div className="absolute top-0 right-0 bottom-0 w-80 bg-slate-900 border-l border-slate-800 shadow-2xl z-20 flex flex-col animate-in slide-in-from-right duration-150">
             <div className="p-3 border-b border-slate-800 flex items-center justify-between">
               <span className="font-semibold text-xs text-slate-200 flex items-center gap-1.5">
-                <History className="w-3.5 h-3.5 text-indigo-400" />
+                <History className="w-3.5 h-3.5 text-foreground/90" />
                 出站调试历史 ({history.length})
               </span>
               <button

@@ -128,11 +128,11 @@ export const TcpClient: React.FC = () => {
       <div className="px-6 py-4 border-b border-slate-800 bg-slate-900/60 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <div className="p-1.5 rounded-lg bg-indigo-500/20 text-indigo-400">
+            <div className="p-1.5 rounded-lg bg-secondary text-foreground/90">
               <Activity className="w-4 h-4" />
             </div>
             <h2 className="text-sm font-bold text-slate-100">TCP 端口与连通性探针</h2>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-950 text-indigo-300 border border-indigo-800/60 font-mono">
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-muted/60 text-foreground/90 border border-border font-mono">
               Cloudflare Edge Sockets
             </span>
           </div>
@@ -179,7 +179,7 @@ export const TcpClient: React.FC = () => {
                     onChange={(e) => setHost(e.target.value)}
                     placeholder="例如: 1.1.1.1 或 api.telegram.org"
                     onKeyDown={(e) => e.key === 'Enter' && handlePing()}
-                    className="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl px-3.5 py-2.5 text-xs font-mono text-indigo-200 outline-none transition"
+                    className="w-full bg-slate-950 border border-slate-800 focus:border-border rounded-xl px-3.5 py-2.5 text-xs font-mono text-foreground/90 outline-none transition"
                   />
                 </div>
               </div>
@@ -197,7 +197,7 @@ export const TcpClient: React.FC = () => {
                   min={1}
                   max={65535}
                   onKeyDown={(e) => e.key === 'Enter' && handlePing()}
-                  className="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl px-3 py-2.5 text-xs font-mono text-indigo-200 outline-none transition"
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-border rounded-xl px-3 py-2.5 text-xs font-mono text-foreground/90 outline-none transition"
                 />
               </div>
             </div>
@@ -213,7 +213,7 @@ export const TcpClient: React.FC = () => {
                     onClick={() => handleSelectPreset(cp)}
                     className={`px-2.5 py-1 rounded-lg text-xs font-mono transition border ${
                       port === String(cp.port)
-                        ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
+                        ? 'bg-primary text-primary-foreground border-border shadow-sm'
                         : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800'
                     }`}
                     title={cp.desc}
@@ -230,7 +230,7 @@ export const TcpClient: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowAdvanced(!showAdvanced)}
-                className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 transition"
+                className="text-xs text-foreground/90 hover:text-foreground/90 flex items-center gap-1 transition"
               >
                 <span>{showAdvanced ? '收起高级设置' : '展开高级设置 (探测载荷与超时)'}</span>
                 <span className="text-[10px]">{showAdvanced ? '▲' : '▼'}</span>
@@ -247,7 +247,7 @@ export const TcpClient: React.FC = () => {
                       min={500}
                       max={10000}
                       step={500}
-                      className="w-full sm:w-48 bg-slate-950 border border-slate-800 rounded-lg p-2 font-mono text-slate-200 outline-none focus:border-indigo-500"
+                      className="w-full sm:w-48 bg-slate-950 border border-slate-800 rounded-lg p-2 font-mono text-slate-200 outline-none focus:border-border"
                     />
                   </div>
                   <div>
@@ -257,7 +257,7 @@ export const TcpClient: React.FC = () => {
                       value={sendPayload}
                       onChange={(e) => setSendPayload(e.target.value)}
                       placeholder="例如: PING\r\n 或 HEAD / HTTP/1.0\r\n\r\n"
-                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 font-mono text-indigo-200 outline-none focus:border-indigo-500"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 font-mono text-foreground/90 outline-none focus:border-border"
                     />
                     <p className="text-[11px] text-slate-500 mt-1">
                       建立连接后立即向目标发送字节报文，可用于探测 SSH、Redis、HTTP 的首包回复。
@@ -273,7 +273,7 @@ export const TcpClient: React.FC = () => {
                 type="button"
                 onClick={() => handlePing()}
                 disabled={isLoading}
-                className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold shadow-lg transition flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-xl bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground text-xs font-bold shadow-lg transition flex items-center justify-center gap-2"
               >
                 <Activity className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
                 <span>{isLoading ? '正在发起 TCP 握手探测...' : '发起 TCP 连通性探测 (Ping)'}</span>
@@ -286,7 +286,7 @@ export const TcpClient: React.FC = () => {
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl animate-in zoom-in-95 duration-150">
               <div className="flex items-center justify-between pb-3 border-b border-slate-800">
                 <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                  <Terminal className="w-4 h-4 text-indigo-400" />
+                  <Terminal className="w-4 h-4 text-foreground/90" />
                   探测结果报告
                 </span>
                 <span className="text-[11px] font-mono text-slate-500">
@@ -341,7 +341,7 @@ export const TcpClient: React.FC = () => {
                 {/* 解析 IP */}
                 <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
                   <span className="text-[11px] text-slate-500 block mb-1">解析目标 IPv4</span>
-                  <div className="font-mono text-xs text-indigo-300 font-semibold truncate" title={currentResult.ip || currentResult.host}>
+                  <div className="font-mono text-xs text-foreground/90 font-semibold truncate" title={currentResult.ip || currentResult.host}>
                     {currentResult.ip || currentResult.host}
                   </div>
                 </div>
@@ -381,7 +381,7 @@ export const TcpClient: React.FC = () => {
         <div className="hidden lg:flex lg:w-2/5 flex-col h-full bg-slate-900/30 overflow-hidden">
           <div className="p-4 border-b border-slate-800 bg-slate-900/60 flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-              <History className="w-3.5 h-3.5 text-indigo-400" />
+              <History className="w-3.5 h-3.5 text-foreground/90" />
               探测历史记录 ({history.length})
             </span>
           </div>
@@ -428,7 +428,7 @@ export const TcpClient: React.FC = () => {
                         e.stopPropagation();
                         handlePing(h.host, String(h.port));
                       }}
-                      className="text-[10px] text-indigo-400 hover:text-indigo-300 mt-1 flex items-center gap-0.5 justify-end"
+                      className="text-[10px] text-foreground/90 hover:text-foreground/90 mt-1 flex items-center gap-0.5 justify-end"
                       title="立即重新探测"
                     >
                       <RotateCw className="w-3 h-3" />

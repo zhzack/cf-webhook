@@ -138,7 +138,7 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="flex items-center gap-2">
         <div className="relative">
           {isEditingName ? (
-            <div className="flex items-center gap-1 bg-slate-950 border border-indigo-500 rounded-lg px-2 py-1">
+            <div className="flex items-center gap-1 bg-slate-950 border border-border rounded-lg px-2 py-1">
               <input
                 ref={renameInputRef}
                 type="text"
@@ -146,7 +146,7 @@ export const Header: React.FC<HeaderProps> = ({
                 onChange={(e) => setEditingNameValue(e.target.value)}
                 onKeyDown={handleKeyDownRename}
                 onBlur={handleSaveRename}
-                className="bg-transparent text-xs text-indigo-200 outline-none w-32 font-medium"
+                className="bg-transparent text-xs text-foreground/90 outline-none w-32 font-medium"
               />
               <button
                 onMouseDown={(e) => {
@@ -177,7 +177,7 @@ export const Header: React.FC<HeaderProps> = ({
                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 transition font-medium"
                 title="切换 Webhook 频道 (我的频道 / 协作频道)"
               >
-                <span className="w-2 h-2 rounded-full bg-indigo-400" />
+                <span className="w-2 h-2 rounded-full bg-secondary" />
                 <span className="max-w-[130px] truncate">{bin?.name || bin?.id || '选择频道'}</span>
                 
                 {/* 权限标识 */}
@@ -186,7 +186,7 @@ export const Header: React.FC<HeaderProps> = ({
                     主
                   </span>
                 ) : isEditor ? (
-                  <span className="text-[9px] px-1 rounded bg-indigo-500/20 text-indigo-300 font-semibold" title="协作者">
+                  <span className="text-[9px] px-1 rounded bg-secondary text-foreground/90 font-semibold" title="协作者">
                     编
                   </span>
                 ) : (
@@ -202,7 +202,7 @@ export const Header: React.FC<HeaderProps> = ({
               {canEdit && bin && (
                 <button
                   onClick={() => setIsEditingName(true)}
-                  className="p-1 rounded-md text-slate-500 hover:text-indigo-400 hover:bg-slate-800 transition"
+                  className="p-1 rounded-md text-slate-500 hover:text-foreground/90 hover:bg-slate-800 transition"
                   title="快速修改频道名称"
                 >
                   <Edit2 className="w-3 h-3" />
@@ -222,7 +222,7 @@ export const Header: React.FC<HeaderProps> = ({
                         setIsChannelMenuOpen(false);
                         onNewBin();
                       }}
-                      className="text-indigo-400 hover:text-indigo-300 flex items-center gap-0.5"
+                      className="text-foreground/90 hover:text-foreground/90 flex items-center gap-0.5"
                     >
                       <Plus className="w-3 h-3" /> 新建频道
                     </button>
@@ -244,7 +244,7 @@ export const Header: React.FC<HeaderProps> = ({
                               setIsChannelMenuOpen(false);
                             }}
                             className={`group w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-slate-800/70 transition cursor-pointer ${
-                              bin?.id === b.id ? 'text-indigo-300 font-semibold bg-indigo-950/40' : 'text-slate-300'
+                              bin?.id === b.id ? 'text-foreground/90 font-semibold bg-muted/60' : 'text-slate-300'
                             }`}
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
@@ -273,7 +273,7 @@ export const Header: React.FC<HeaderProps> = ({
                     {/* 分组 2: 与我协作 */}
                     <div className="pt-1">
                       <div className="px-3 py-1 text-[10px] font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1">
-                        <Users className="w-3 h-3 text-indigo-400/70" />
+                        <Users className="w-3 h-3 text-foreground/90/70" />
                         <span>与我协作 ({sharedBins.length})</span>
                       </div>
                       {sharedBins.length > 0 ? (
@@ -285,17 +285,17 @@ export const Header: React.FC<HeaderProps> = ({
                               setIsChannelMenuOpen(false);
                             }}
                             className={`w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-slate-800/70 transition ${
-                              bin?.id === b.id ? 'text-indigo-300 font-semibold bg-indigo-950/40' : 'text-slate-300'
+                              bin?.id === b.id ? 'text-foreground/90 font-semibold bg-muted/60' : 'text-slate-300'
                             }`}
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 flex-shrink-0" />
+                              <span className="w-1.5 h-1.5 rounded-full bg-secondary flex-shrink-0" />
                               <span className="truncate max-w-[120px]">{b.name || b.id}</span>
                             </div>
                             <div className="flex items-center gap-1.5">
                               <span className={`text-[9px] px-1 rounded font-medium ${
                                 b.role === 'editor' 
-                                  ? 'bg-indigo-500/20 text-indigo-300' 
+                                  ? 'bg-secondary text-foreground/90' 
                                   : 'bg-slate-800 text-slate-400'
                               }`}>
                                 {b.role === 'editor' ? '可编辑' : '只读'}
@@ -326,24 +326,24 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* 中间：专属 Webhook URL 复制条 */}
       <div className="flex-1 max-w-lg min-w-[240px]">
-        <div className="flex items-center rounded-lg bg-slate-950 border border-slate-800 focus-within:border-indigo-500/50 p-0.5 transition-all">
+        <div className="flex items-center rounded-lg bg-slate-950 border border-slate-800 focus-within:border-border p-0.5 transition-all">
           <div className="px-2 text-slate-500 flex items-center gap-1 text-[11px] select-none">
-            <Radio className="w-3 h-3 text-indigo-400 animate-pulse" />
+            <Radio className="w-3 h-3 text-foreground/90 animate-pulse" />
             <span>URL:</span>
           </div>
           <input
             type="text"
             readOnly
             value={webhookUrl || '正在生成通道...'}
-            className="bg-transparent text-xs text-indigo-200 font-mono w-full outline-none px-2 select-all truncate"
+            className="bg-transparent text-xs text-foreground/90 font-mono w-full outline-none px-2 select-all truncate"
           />
           <button
             onClick={handleCopy}
             disabled={!webhookUrl}
             className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium transition-all ${
               copied
-                ? 'bg-emerald-600 text-white shadow'
-                : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm'
+                ? 'bg-emerald-600 text-primary-foreground shadow'
+                : 'bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm'
             }`}
           >
             {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
@@ -364,8 +364,8 @@ export const Header: React.FC<HeaderProps> = ({
             {members.slice(0, 3).map((m) => (
               <div 
                 key={m.user_id} 
-                className={`w-6 h-6 rounded-full border border-slate-900 flex items-center justify-center font-bold text-[10px] text-white shadow ${
-                  m.role === 'owner' ? 'bg-amber-600' : (m.role === 'editor' ? 'bg-indigo-600' : 'bg-slate-700')
+                className={`w-6 h-6 rounded-full border border-slate-900 flex items-center justify-center font-bold text-[10px] text-primary-foreground shadow ${
+                  m.role === 'owner' ? 'bg-amber-600' : (m.role === 'editor' ? 'bg-primary' : 'bg-slate-700')
                 }`}
                 title={`@${m.username || m.user_id} (${m.role === 'owner' ? '所有者' : (m.role === 'editor' ? '协作者' : '只读')})`}
               >
@@ -387,7 +387,7 @@ export const Header: React.FC<HeaderProps> = ({
           className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-200 border border-slate-800 transition"
           title="生成邀请口令或管理协作成员"
         >
-          <Users className="w-3.5 h-3.5 text-indigo-400" />
+          <Users className="w-3.5 h-3.5 text-foreground/90" />
           <span>协作</span>
         </button>
 
@@ -420,7 +420,7 @@ export const Header: React.FC<HeaderProps> = ({
         {/* 新建频道 */}
         <button
           onClick={onNewBin}
-          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm font-semibold transition"
+          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm font-semibold transition"
           title="分配全新频道"
         >
           <Plus className="w-3.5 h-3.5" />

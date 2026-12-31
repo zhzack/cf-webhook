@@ -120,7 +120,7 @@ export const RequestDetail: React.FC<RequestDetailProps> = ({
             {onOpenInClient && (
               <button
                 onClick={() => onOpenInClient(request)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-900/50 hover:bg-indigo-800/80 text-indigo-300 border border-indigo-700/60 shadow-sm transition"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-secondary hover:bg-secondary text-foreground/90 border border-border shadow-sm transition"
                 title="导入此请求到发包调试器中进行修改和二次发送"
               >
                 <Sliders className="w-3.5 h-3.5" />
@@ -131,7 +131,7 @@ export const RequestDetail: React.FC<RequestDetailProps> = ({
             {canEdit && (
               <button
                 onClick={() => onOpenReplay(request)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm transition"
                 title="重放/转发到本地或指定地址"
               >
                 <Send className="w-3.5 h-3.5" />
@@ -173,7 +173,7 @@ export const RequestDetail: React.FC<RequestDetailProps> = ({
           {request.content_type && (
             <div className="flex items-center gap-1.5">
               <span className="text-slate-500">Type:</span>
-              <span className="text-indigo-300">{request.content_type}</span>
+              <span className="text-foreground/90">{request.content_type}</span>
             </div>
           )}
         </div>
@@ -186,14 +186,14 @@ export const RequestDetail: React.FC<RequestDetailProps> = ({
             onClick={() => setActiveTab('payload')}
             className={`flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-all ${
               activeTab === 'payload'
-                ? 'border-indigo-500 text-indigo-400 font-semibold'
+                ? 'border-border text-foreground/90 font-semibold'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
             <span>请求体 Payload</span>
             {request.body && (
-              <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
+              <span className="w-1.5 h-1.5 rounded-full bg-primary" />
             )}
           </button>
 
@@ -201,7 +201,7 @@ export const RequestDetail: React.FC<RequestDetailProps> = ({
             onClick={() => setActiveTab('headers')}
             className={`flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-all ${
               activeTab === 'headers'
-                ? 'border-indigo-500 text-indigo-400 font-semibold'
+                ? 'border-border text-foreground/90 font-semibold'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -213,7 +213,7 @@ export const RequestDetail: React.FC<RequestDetailProps> = ({
             onClick={() => setActiveTab('query')}
             className={`flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-all ${
               activeTab === 'query'
-                ? 'border-indigo-500 text-indigo-400 font-semibold'
+                ? 'border-border text-foreground/90 font-semibold'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -225,7 +225,7 @@ export const RequestDetail: React.FC<RequestDetailProps> = ({
             onClick={() => setActiveTab('curl')}
             className={`flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-all ${
               activeTab === 'curl'
-                ? 'border-indigo-500 text-indigo-400 font-semibold'
+                ? 'border-border text-foreground/90 font-semibold'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -257,7 +257,7 @@ export const RequestDetail: React.FC<RequestDetailProps> = ({
               <tbody className="divide-y divide-slate-800/60 bg-slate-950">
                 {Object.entries(headersObj).map(([k, v]) => (
                   <tr key={k} className="hover:bg-slate-900/40 group">
-                    <td className="p-2.5 text-indigo-300 font-semibold select-all break-all align-top">
+                    <td className="p-2.5 text-foreground/90 font-semibold select-all break-all align-top">
                       {k}
                     </td>
                     <td className="p-2.5 text-slate-300 select-all break-all flex items-center justify-between gap-2">
@@ -296,7 +296,7 @@ export const RequestDetail: React.FC<RequestDetailProps> = ({
                   <tbody className="divide-y divide-slate-800/60 bg-slate-950">
                     {Object.entries(queryObj).map(([k, v]) => (
                       <tr key={k} className="hover:bg-slate-900/40">
-                        <td className="p-2.5 text-indigo-300 font-semibold select-all">
+                        <td className="p-2.5 text-foreground/90 font-semibold select-all">
                           {k}
                         </td>
                         <td className="p-2.5 text-slate-300 select-all break-all">

@@ -37,7 +37,7 @@ export function getMethodColor(method: string) {
     case 'PUT':
       return 'bg-amber-500/10 text-amber-400 border-amber-500/20';
     case 'PATCH':
-      return 'bg-purple-500/10 text-purple-400 border-purple-500/20';
+      return 'bg-secondary text-foreground/90 border-border';
     case 'DELETE':
       return 'bg-rose-500/10 text-rose-400 border-rose-500/20';
     default:

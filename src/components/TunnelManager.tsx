@@ -51,7 +51,7 @@ function getMethodBadgeClass(method: string): string {
     case 'GET':
       return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
     case 'POST':
-      return 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30';
+      return 'bg-secondary text-foreground/90 border-border';
     case 'PUT':
     case 'PATCH':
       return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
@@ -330,7 +330,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
               </span>
             </div>
             <p className="text-[11px] text-slate-400 truncate">
-              一行命令将本地或局域网 Web 服务暴露至 <span className="font-mono text-indigo-300">{meta.tunnelPrefix}&lt;name&gt;.{meta.rootDomain}</span>，支持 HTTP + WebSocket 全双工透传、口令/SSO 保护与实时流量审计
+              一行命令将本地或局域网 Web 服务暴露至 <span className="font-mono text-foreground/90">{meta.tunnelPrefix}&lt;name&gt;.{meta.rootDomain}</span>，支持 HTTP + WebSocket 全双工透传、口令/SSO 保护与实时流量审计
             </p>
           </div>
         </div>
@@ -381,7 +381,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
           <section className="bg-slate-900/80 border border-slate-800 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-indigo-400" />
+                <Sparkles className="w-4 h-4 text-foreground/90" />
                 <h2 className="text-xs font-bold text-slate-100">一键暴露内网 Web 服务</h2>
               </div>
               <span className="text-[10px] font-mono text-slate-500">Node.js 18+ 免安装</span>
@@ -401,12 +401,12 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                     }
                   }}
                   placeholder="3000 / http://192.168.1.5:8080 / https://*.corp.com"
-                  className="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-100 outline-none"
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-border rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-100 outline-none"
                 />
               </div>
               <div>
                 <label className="block text-[11px] text-slate-400 mb-1">公网子域标识 (Slug)</label>
-                <div className="flex items-center bg-slate-950 border border-slate-800 focus-within:border-indigo-500 rounded-lg overflow-hidden">
+                <div className="flex items-center bg-slate-950 border border-slate-800 focus-within:border-border rounded-lg overflow-hidden">
                   <span className="px-2 py-1.5 text-xs font-mono text-slate-500 bg-slate-900/80 border-r border-slate-800">
                     {meta.tunnelPrefix}
                   </span>
@@ -415,7 +415,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                     value={quickSlug}
                     onChange={(e) => setQuickSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
                     placeholder="demo"
-                    className="w-full bg-transparent px-2 py-1.5 text-xs font-mono text-indigo-300 outline-none"
+                    className="w-full bg-transparent px-2 py-1.5 text-xs font-mono text-foreground/90 outline-none"
                   />
                 </div>
               </div>
@@ -431,7 +431,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                   onClick={() => setQuickPort(p)}
                   className={`px-2 py-0.5 rounded text-[10px] font-mono border transition ${
                     quickPort === p
-                      ? 'bg-indigo-600/20 text-indigo-300 border-indigo-500/40'
+                      ? 'bg-secondary text-foreground/90 border-border'
                       : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'
                   }`}
                 >
@@ -456,7 +456,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                     onClick={() => setQuickMode(m.id)}
                     className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-medium border transition ${
                       active
-                        ? 'bg-indigo-600/20 text-indigo-200 border-indigo-500/50'
+                        ? 'bg-secondary text-foreground/90 border-border'
                         : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'
                     }`}
                   >
@@ -483,8 +483,8 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
               <span className="font-mono text-emerald-400 truncate ml-2">{quickPreviewUrl}</span>
             </div>
             {isQuickWildcard && (
-              <div className="px-2.5 py-1.5 rounded-lg bg-indigo-950/40 border border-indigo-500/30 text-[11px] text-indigo-200 leading-relaxed">
-                已识别为<strong className="text-indigo-300">通配域名穿透</strong>（自动切换为仅限 SSO 访问）：访问{' '}
+              <div className="px-2.5 py-1.5 rounded-lg bg-muted/60 border border-border text-[11px] text-foreground/90 leading-relaxed">
+                已识别为<strong className="text-foreground/90">通配域名穿透</strong>（自动切换为仅限 SSO 访问）：访问{' '}
                 <code className="text-emerald-300">t-{cleanQuickSlug}--gitlab.{meta.rootDomain}</code> 将自动反代至{' '}
                 <code className="text-cyan-300">{quickPort.trim().replace('*', 'gitlab')}</code>（多级子域用 <code className="text-amber-300">--</code> 代替点号）。
               </div>
@@ -535,7 +535,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                   </button>
                   <button
                     onClick={() => copyText(quickOneLineCmd, 'quick-cmd')}
-                    className="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold transition flex items-center gap-1"
+                    className="px-2.5 py-1 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground text-[11px] font-semibold transition flex items-center gap-1"
                   >
                     {copiedKey === 'quick-cmd' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                     <span>{copiedKey === 'quick-cmd' ? '已复制' : quickRunAsService ? '复制注册命令' : '复制一行命令'}</span>
@@ -618,7 +618,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                       onClick={() => setSelectedSlug(item.slug)}
                       className={`p-3 rounded-xl border cursor-pointer transition-all ${
                         isSelected
-                          ? 'bg-indigo-950/30 border-indigo-500/60 shadow-lg shadow-indigo-950/30'
+                          ? 'bg-muted/60 border-border shadow-lg shadow-sm'
                           : 'bg-slate-900/60 border-slate-800/80 hover:border-slate-700'
                       }`}
                     >
@@ -639,14 +639,14 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                                 item.access_mode === 'password'
                                   ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
                                   : item.access_mode === 'sso'
-                                    ? 'bg-purple-500/10 text-purple-300 border-purple-500/30'
+                                    ? 'bg-secondary text-foreground/90 border-border'
                                     : 'bg-slate-800 text-slate-400 border-slate-700'
                               }`}
                             >
                               {item.access_mode === 'password' ? '口令' : item.access_mode === 'sso' ? 'SSO' : '公开'}
                             </span>
                           </div>
-                          <div className="mt-1 flex items-center gap-1.5 text-[11px] font-mono text-indigo-300 truncate">
+                          <div className="mt-1 flex items-center gap-1.5 text-[11px] font-mono text-foreground/90 truncate">
                             <a
                               href={item.public_url}
                               target="_blank"
@@ -748,7 +748,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                       href={selectedTunnel.public_url}
                       target="_blank"
                       rel="noreferrer"
-                      className="text-sm font-mono font-bold text-indigo-300 hover:text-indigo-200 hover:underline flex items-center gap-1 truncate"
+                      className="text-sm font-mono font-bold text-foreground/90 hover:text-foreground/90 hover:underline flex items-center gap-1 truncate"
                     >
                       {selectedTunnel.public_url}
                       <ExternalLink className="w-3.5 h-3.5" />
@@ -811,7 +811,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                   <select
                     value={editMode}
                     onChange={(e) => setEditMode(e.target.value as 'public' | 'password' | 'sso')}
-                    className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-xs text-slate-200 outline-none focus:border-indigo-500"
+                    className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-xs text-slate-200 outline-none focus:border-border"
                   >
                     <option value="public">公开展示 (任何人可访问)</option>
                     <option value="password">口令保护 (需输入密码)</option>
@@ -831,7 +831,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                   <button
                     onClick={handleSaveAccessConfig}
                     disabled={savingConfig}
-                    className="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium flex items-center gap-1 transition disabled:opacity-50"
+                    className="px-3 py-1 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-medium flex items-center gap-1 transition disabled:opacity-50"
                   >
                     <Save className="w-3 h-3" />
                     <span>{savingConfig ? '应用中...' : '应用权限'}</span>
@@ -854,7 +854,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                     <Clock className="w-7 h-7 text-slate-600 mx-auto" />
                     <div className="text-xs font-medium text-slate-300">暂无公网访问流量</div>
                     <p className="text-[11px] text-slate-500">
-                      在浏览器打开 <span className="font-mono text-indigo-400">{selectedTunnel.public_url}</span> 后，所有 HTTP 请求、状态码与耗时将在此实时呈现。
+                      在浏览器打开 <span className="font-mono text-foreground/90">{selectedTunnel.public_url}</span> 后，所有 HTTP 请求、状态码与耗时将在此实时呈现。
                     </p>
                   </div>
                 ) : (
@@ -916,7 +916,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
                                       headers: log.reqHeaders || {},
                                     })
                                   }
-                                  className="px-2.5 py-1 rounded-md bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 font-sans font-medium flex items-center gap-1 transition"
+                                  className="px-2.5 py-1 rounded-md bg-secondary hover:bg-secondary border border-border text-foreground/90 font-sans font-medium flex items-center gap-1 transition"
                                 >
                                   <Send className="w-3 h-3" />
                                   <span>在 API 调试器中重放</span>
@@ -954,13 +954,13 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ token, onOpenInCli
             </>
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
-              <div className="w-14 h-14 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center">
-                <Globe className="w-7 h-7 text-indigo-400" />
+              <div className="w-14 h-14 rounded-2xl bg-secondary border border-border flex items-center justify-center">
+                <Globe className="w-7 h-7 text-foreground/90" />
               </div>
               <h3 className="text-sm font-bold text-slate-200">选择或启动一条内网穿透隧道</h3>
               <p className="text-xs text-slate-400 max-w-md leading-relaxed">
                 在左侧填入你的内网服务端口（如 <code className="text-emerald-400">3000</code>）与自定义名称，复制一行命令在终端运行，即可通过{' '}
-                <code className="text-indigo-300">https://{meta.tunnelPrefix}&lt;name&gt;.{meta.rootDomain}</code> 直接向外部展示你的内网 Web 应用。
+                <code className="text-foreground/90">https://{meta.tunnelPrefix}&lt;name&gt;.{meta.rootDomain}</code> 直接向外部展示你的内网 Web 应用。
               </p>
             </div>
           )}

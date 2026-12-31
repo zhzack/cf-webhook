@@ -77,7 +77,7 @@ export const RequestList: React.FC<RequestListProps> = ({
       title: '飞书 URL 校验挑战',
       desc: '验证开放平台 url_verification 握手回包',
       icon: ShieldCheck,
-      color: 'text-indigo-400',
+      color: 'text-foreground/90',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         type: 'url_verification',
@@ -157,7 +157,7 @@ export const RequestList: React.FC<RequestListProps> = ({
               placeholder="搜索路径、Header、Body..."
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-md pl-8 pr-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-500 outline-none focus:border-indigo-500/50"
+              className="w-full bg-slate-950 border border-slate-800 rounded-md pl-8 pr-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-500 outline-none focus:border-border"
             />
           </div>
 
@@ -181,10 +181,10 @@ export const RequestList: React.FC<RequestListProps> = ({
             <button
               onClick={() => setIsTestMenuOpen(!isTestMenuOpen)}
               disabled={isSendingTest || !webhookUrl}
-              className="flex items-center gap-1 px-2 py-1.5 rounded-md bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-xs font-medium transition disabled:opacity-50"
+              className="flex items-center gap-1 px-2 py-1.5 rounded-md bg-secondary hover:bg-secondary text-foreground/90 border border-border text-xs font-medium transition disabled:opacity-50"
               title="快速发送预设测试请求"
             >
-              <Zap className={`w-3.5 h-3.5 text-indigo-400 ${isSendingTest ? 'animate-spin' : ''}`} />
+              <Zap className={`w-3.5 h-3.5 text-foreground/90 ${isSendingTest ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">测试</span>
               <ChevronDown className="w-3 h-3 text-slate-400" />
             </button>
@@ -238,7 +238,7 @@ export const RequestList: React.FC<RequestListProps> = ({
               onClick={() => setMethodFilter(m)}
               className={`px-2 py-0.5 text-xs rounded font-mono transition-all ${
                 methodFilter === m
-                  ? 'bg-indigo-600 text-white font-medium shadow-sm'
+                  ? 'bg-primary text-primary-foreground font-medium shadow-sm'
                   : 'bg-slate-800/80 hover:bg-slate-800 text-slate-400'
               }`}
             >
@@ -264,7 +264,7 @@ export const RequestList: React.FC<RequestListProps> = ({
         {filtered.length === 0 ? (
           <div className="p-4 text-center text-slate-500 flex flex-col items-center justify-center space-y-4 py-8">
             <div className="w-12 h-12 rounded-2xl bg-slate-800/60 border border-slate-700/60 flex items-center justify-center text-slate-400 shadow-inner">
-              <ArrowDownRight className="w-6 h-6 text-indigo-400 animate-bounce" />
+              <ArrowDownRight className="w-6 h-6 text-foreground/90 animate-bounce" />
             </div>
 
             <div>
@@ -287,18 +287,18 @@ export const RequestList: React.FC<RequestListProps> = ({
                       key={t.id}
                       onClick={() => handleSendMock(t)}
                       disabled={isSendingTest || !webhookUrl}
-                      className="w-full p-2.5 rounded-lg bg-slate-950 hover:bg-slate-800/70 border border-slate-800 hover:border-indigo-500/40 transition flex items-center justify-between text-left group"
+                      className="w-full p-2.5 rounded-lg bg-slate-950 hover:bg-slate-800/70 border border-slate-800 hover:border-border transition flex items-center justify-between text-left group"
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <Icon className={`w-4 h-4 ${t.color} flex-shrink-0`} />
                         <div className="min-w-0">
-                          <p className="text-xs font-medium text-slate-200 group-hover:text-indigo-300 transition-colors truncate">
+                          <p className="text-xs font-medium text-slate-200 group-hover:text-foreground/90 transition-colors truncate">
                             {t.title}
                           </p>
                           <p className="text-[10px] text-slate-500 truncate">{t.desc}</p>
                         </div>
                       </div>
-                      <Send className="w-3.5 h-3.5 text-slate-600 group-hover:text-indigo-400 transition flex-shrink-0" />
+                      <Send className="w-3.5 h-3.5 text-slate-600 group-hover:text-foreground/90 transition flex-shrink-0" />
                     </button>
                   );
                 })}
@@ -323,9 +323,9 @@ export const RequestList: React.FC<RequestListProps> = ({
                 onClick={() => onSelect(req)}
                 className={`p-3 cursor-pointer transition-all border-l-2 select-none relative ${
                   isSelected
-                    ? 'bg-indigo-950/30 border-l-indigo-500'
+                    ? 'bg-muted/60 border-l-indigo-500'
                     : 'hover:bg-slate-800/40 border-l-transparent'
-                } ${isRecent ? 'bg-indigo-500/5 ring-1 ring-inset ring-indigo-500/20' : ''}`}
+                } ${isRecent ? 'bg-primary/5 ring-1 ring-inset ring-ring/30' : ''}`}
               >
                 {/* 顶部：Method、状态码徽标与时间 */}
                 <div className="flex items-center justify-between gap-1.5 mb-1.5">
@@ -340,7 +340,7 @@ export const RequestList: React.FC<RequestListProps> = ({
 
                     {/* 响应状态回执徽标 */}
                     {isFeishuVerification ? (
-                      <span className="text-[9px] px-1 py-0.2 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-mono">
+                      <span className="text-[9px] px-1 py-0.2 rounded bg-secondary text-foreground/90 border border-border font-mono">
                         200 握手
                       </span>
                     ) : (
